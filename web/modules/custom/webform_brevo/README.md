@@ -19,6 +19,23 @@ and never includes the API key or contact request body.
 See [deployment and validation](../../../../docs/webform_brevo_migration_runbook.md)
 before enabling the module or removing the previous custom plugin file.
 
+## Externally managed credentials
+
+Use a Drupal configuration override for
+`webform.webform.FORM_ID.handlers.HANDLER_ID.settings.api_key` to supply the key
+from a restricted file outside the web root or another external secret source.
+The form and handler instance IDs must match the configured instance.
+
+With an override, the API-key field is blank, disabled, and no longer required.
+Saving the handler clears its stored key, and serialized handler configuration
+also leaves the key empty. Delivery reads the effective override even when
+the editable Webform was loaded without overrides. An explicitly empty
+override does not fall back to a stored credential.
+
+Without an override, the legacy inline API-key field remains required and its
+value is exportable. The module does not remove credentials from old exports,
+backups, or repository history. See the runbook for safe migration and checks.
+
 ## Contact mapping
 
 Use an `email` element or map another element to `email` with custom data.

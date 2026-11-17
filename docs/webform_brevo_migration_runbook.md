@@ -59,8 +59,10 @@ Use development or staging and a dedicated test form/contact.
 
 1. Confirm both the handler list and its settings form open while the current
    API key is disabled. Rendering must not make a Brevo API call.
-2. Activate or replace the disabled API key in Brevo, then save the working
-   key in the handler. The code change cannot enable a key rejected by Brevo.
+2. Activate or replace the disabled API key in Brevo, then configure the
+   file-based override described below. The code change cannot enable a key
+   rejected by Brevo. Inline key entry remains available for compatibility,
+   but stores the credential in exportable configuration.
 3. Submit a completed test submission. Confirm it is saved, the contact is
    created in the configured Brevo list, and mapped attributes are correct.
    Submit again for the same email and confirm an update succeeds.
@@ -71,7 +73,8 @@ Use development or staging and a dedicated test form/contact.
    Confirm no Brevo contact is created or updated. Restore the intended states.
    Updated and Deleted only send requests when explicitly enabled. Deleted
    still upserts the contact; it does not delete the CRM contact.
-6. On the test handler only, temporarily use an invalid key. Submission should
+6. On the test handler only, temporarily use an invalid key at its configured
+   source (the external file when overridden). Submission should
    follow Webform's configured error message/redirect behavior, with a generic
    HTTP 401 log entry, and no PHP fatal error. Confirm the handler settings
    remain accessible. Restore the working key and turn debugging off.
@@ -88,6 +91,69 @@ No `SIMPLETEST_DB` is needed for these unit tests. Local verification used
 Drupal 10.6.15, the supplied Webform 6.3.1 source, and Brevo SDK 1.0.2 in an
 isolated test runtime with mocked HTTP. It does not establish successful live
 contact delivery or validation of active site configuration.
+
+## Credentials outside exported configuration
+
+This follow-up requires deploying the changed module code and running
+`drush cr`. There is no new update hook, schema change, or module to enable.
+Existing overrides remain in place. No file path is stored by the handler.
+
+1. Create a directory outside every public document root with permissions
+   `0700`. Put only the Brevo API key in a file inside it with permissions
+   `0600`. Ownership must allow both web PHP and Drush to read it. Verify
+   through a web request with dummy content first; shell access alone does
+   not establish web PHP access. Remove the diagnostic afterward.
+2. Add the following inside the existing PHP section of the site's
+   `settings.local.php`, if included by `settings.php`, or in `settings.php`
+   after other settings includes. Replace `FORM_ID`, `HANDLER_ID`, and the
+   example file path. Do not paste the actual secret into PHP or YAML.
+
+   ```php
+   $brevo_key_contents = @file_get_contents('/absolute/private/path/brevo-api-key');
+   $config['webform.webform.FORM_ID']['handlers']['HANDLER_ID']['settings']['api_key']
+     = $brevo_key_contents === FALSE ? '' : trim($brevo_key_contents);
+   unset($brevo_key_contents);
+   ```
+
+   A failed read supplies an empty override and prevents fallback to an old
+   database key. An unavailable secret produces a controlled HTTP 503 failure
+   when a configured submission state attempts delivery. No other form or
+   handler instance inherits this override automatically.
+3. Rebuild caches. Verify the override without printing its value:
+
+   ```bash
+   drush cr
+   drush php:eval '$c = \Drupal::config("webform.webform.FORM_ID"); echo $c->hasOverrides("handlers.HANDLER_ID.settings.api_key") ? "Override active\n" : "Override missing\n";'
+   ```
+
+4. Submit a test form through the browser and confirm contact delivery.
+5. Clear any existing stored credential explicitly, rather than waiting for
+   a future handler save:
+
+   ```bash
+   drush config:set webform.webform.FORM_ID handlers.HANDLER_ID.settings.api_key '""' --input-format=yaml -y
+   drush cr
+   drush config:get webform.webform.FORM_ID handlers.HANDLER_ID.settings.api_key
+   ```
+
+   The last command should show an empty value. Do not add
+   `--include-overridden`, which would display the secret.
+6. Open the handler's settings. The key field should be blank, disabled, and
+   labeled as managed externally. Change an ordinary setting (such as the
+   handler description/notes) and save. Confirm the settings save succeeds,
+   the raw `config:get` check remains empty, and another test contact reaches
+   Brevo. Revert the ordinary setting if it was only changed for this check.
+7. Regenerate the site's usual configuration export. Confirm the affected
+   Webform YAML contains `api_key: ''`, including after the settings save,
+   and contains no actual key. Check all Brevo handlers separately, including
+   disabled ones. Previously generated exports and backups are not cleaned
+   automatically. Keep secret files and local settings out of Git.
+
+The site owner confirmed browser delivery using the file-based override and
+cleared the stored keys before this follow-up. The additional settings-save
+and export checks above remain required on the deployed version. Unit tests
+exercise real Drupal config override objects with settings, module, empty,
+and unrelated overrides, as well as SDK delivery after a settings save.
 
 ## Rollback
 

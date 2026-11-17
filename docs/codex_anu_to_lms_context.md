@@ -1,5 +1,17 @@
 # Codex context: Anu LMS to Drupal LMS migration
 
+## Current Webform Brevo side task
+
+The site owner confirmed PHPUnit passes and real Brevo contact creation on
+Dev, followed by successful browser delivery using a restricted file-based
+configuration override. They report stored/exported keys have been cleared
+for the affected handlers. The settings form now detects instance-specific
+API-key overrides, hides/disables the key field, and leaves serialized settings
+empty. Delivery reads the effective override after a settings save; an empty
+override cannot fall back to an old stored key. The isolated unit suite passes
+24 tests and 103 assertions. Deployed browser settings-save and clean-export
+checks remain in `docs/webform_brevo_migration_runbook.md`.
+
 ## Purpose
 
 This is the compact handoff for continuing the migration in Codex CLI. The

@@ -4,11 +4,15 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\webform_brevo\Unit;
 
-use Drupal\Core\Session\AccountProxyInterface;
+use Drupal\Core\Config\ConfigFactoryInterface;
+use Drupal\Core\Config\ImmutableConfig;
+use Drupal\Core\Config\MemoryStorage;
+use Drupal\Core\Config\TypedConfigManagerInterface;
 use Drupal\Core\Entity\EntityFieldManagerInterface;
 use Drupal\Core\Entity\EntityStorageInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Form\FormState;
+use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\webform\WebformInterface;
 use Drupal\webform\WebformMessageManagerInterface;
 use Drupal\webform\WebformSubmissionInterface;
@@ -22,6 +26,8 @@ use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\ContainerInterface;
+use Symfony\Component\EventDispatcher\EventDispatcher;
 
 /**
  * Tests settings-page safety and submission handling using the real SDK.
@@ -29,6 +35,28 @@ use Symfony\Component\DependencyInjection\ContainerBuilder;
  * @group webform_brevo
  */
 final class WebformBrevoHandlerTest extends TestCase {
+
+  private ?ContainerInterface $previousContainer;
+
+  protected function setUp(): void {
+    parent::setUp();
+    $this->previousContainer = \Drupal::hasContainer() ? \Drupal::getContainer() : NULL;
+    $container = new ContainerBuilder();
+    $fields = $this->createMock(EntityFieldManagerInterface::class);
+    $fields->method('getBaseFieldDefinitions')->willReturn([]);
+    $container->set('entity_field.manager', $fields);
+    \Drupal::setContainer($container);
+  }
+
+  protected function tearDown(): void {
+    if ($this->previousContainer !== NULL) {
+      \Drupal::setContainer($this->previousContainer);
+    }
+    else {
+      \Drupal::unsetContainer();
+    }
+    parent::tearDown();
+  }
 
   /**
    * Summary rendering must neither query Brevo nor expose the API key.
@@ -52,29 +80,106 @@ final class WebformBrevoHandlerTest extends TestCase {
    * Handler settings remain editable without contacting Brevo.
    */
   public function testConfigurationFormIsOffline(): void {
-    $previous = \Drupal::hasContainer() ? \Drupal::getContainer() : NULL;
-    $container = new ContainerBuilder();
-    $fields = $this->createMock(EntityFieldManagerInterface::class);
-    $fields->method('getBaseFieldDefinitions')->willReturn([]);
-    $container->set('entity_field.manager', $fields);
-    \Drupal::setContainer($container);
-    try {
-      $handler = $this->handler([], ['api_key' => 'disabled-test-key']);
-      $handler->getWebform()->method('hasManagedFile')->willReturn(TRUE);
-      $form = $handler->buildConfigurationForm([], new FormState());
-      self::assertSame('disabled-test-key', $form['brevo']['api_key']['#default_value']);
-      self::assertSame(7, $form['brevo']['list_id']['#default_value']);
-      self::assertArrayNotHasKey('list_msg', $form['brevo']);
-      self::assertArrayHasKey('managed_file_message', $form['submission_data']);
+    $handler = $this->handler([], ['api_key' => 'disabled-test-key']);
+    $handler->getWebform()->method('hasManagedFile')->willReturn(TRUE);
+    $form = $handler->buildConfigurationForm([], new FormState());
+    self::assertSame('disabled-test-key', $form['brevo']['api_key']['#default_value']);
+    self::assertTrue($form['brevo']['api_key']['#required']);
+    self::assertFalse($form['brevo']['api_key']['#disabled']);
+    self::assertSame(7, $form['brevo']['list_id']['#default_value']);
+    self::assertArrayNotHasKey('list_msg', $form['brevo']);
+    self::assertArrayHasKey('managed_file_message', $form['submission_data']);
+  }
+
+  /**
+   * Overrides stay out of the settings form and serialized configuration.
+   *
+   * @dataProvider externalKeyProvider
+   */
+  public function testExternalKeyIsHiddenAndNotPersisted(string $key, bool $module_override): void {
+    $overrides = ['handlers' => ['brevo' => ['settings' => ['api_key' => $key]]]];
+    // Also simulate a plugin initialized from already-overridden config.
+    $handler = $this->handler([], ['api_key' => 'loaded-secret'], overrides: $overrides, module_override: $module_override);
+    $form = $handler->buildConfigurationForm([], new FormState());
+    $field = $form['brevo']['api_key'];
+    self::assertSame('', $field['#default_value']);
+    self::assertFalse($field['#required']);
+    self::assertTrue($field['#disabled']);
+    self::assertStringContainsString('Managed externally', $field['#description']);
+    self::assertStringNotContainsString('loaded-secret', json_encode($form, JSON_THROW_ON_ERROR));
+    if ($key !== '') {
+      self::assertStringNotContainsString($key, json_encode($form, JSON_THROW_ON_ERROR));
     }
-    finally {
-      if ($previous !== NULL) {
-        \Drupal::setContainer($previous);
-      }
-      else {
-        \Drupal::unsetContainer();
-      }
+    self::assertSame('', $handler->getConfiguration()['settings']['api_key']);
+
+    // A forged input value must not defeat the disabled field.
+    $state = (new FormState())->setValues(['api_key' => 'forged-secret', 'list_id' => '19']);
+    $handler->validateConfigurationForm($form, $state);
+    self::assertSame([], $state->getErrors());
+    $handler->submitConfigurationForm($form, $state);
+    self::assertSame('', $state->getValue('api_key'));
+    $configuration = $handler->getConfiguration();
+    self::assertSame('', $configuration['settings']['api_key']);
+    self::assertSame(19, $configuration['settings']['list_id']);
+    $export = json_encode($configuration, JSON_THROW_ON_ERROR);
+    self::assertStringNotContainsString('loaded-secret', $export);
+    self::assertStringNotContainsString('forged-secret', $export);
+    if ($key !== '') {
+      self::assertStringNotContainsString($key, $export);
     }
+  }
+
+  public static function externalKeyProvider(): array {
+    return [
+      'settings override' => ['external-file-key', FALSE],
+      'module override' => ['external-module-key', TRUE],
+      'empty settings override' => ['', FALSE],
+    ];
+  }
+
+  /**
+   * Effective overrides are used even after saving an empty stored value.
+   */
+  public function testExternalKeyStillDeliversAfterSettingsSave(): void {
+    $history = [];
+    $handler = $this->handler([new Response(204)], ['api_key' => 'stale-stored-key'], $history,
+      ['handlers' => ['brevo' => ['settings' => ['api_key' => 'file-key']]]]);
+    $form = $handler->buildConfigurationForm([], new FormState());
+    $state = (new FormState())->setValues(['list_id' => '9']);
+    $handler->submitConfigurationForm($form, $state);
+    self::assertSame('', $handler->getConfiguration()['settings']['api_key']);
+    $submission = $this->createMock(WebformSubmissionInterface::class);
+    $submission->method('getData')->willReturn([]);
+    $handler->deliver('completed', $submission);
+    self::assertSame('file-key', $history[0]['request']->getHeaderLine('api-key'));
+    self::assertSame([9], json_decode((string) $history[0]['request']->getBody(), TRUE)['listIds']);
+    self::assertNull($handler->failure);
+  }
+
+  /**
+   * An empty external key never falls back to a stale database credential.
+   */
+  public function testEmptyOverridePreventsCredentialFallback(): void {
+    $handler = $this->handler([], ['api_key' => 'stale-stored-key'],
+      overrides: ['handlers' => ['brevo' => ['settings' => ['api_key' => '']]]]);
+    $handler->deliver('completed', $this->createMock(WebformSubmissionInterface::class));
+    self::assertSame(503, $handler->failure->getStatusCode());
+  }
+
+  /**
+   * Overrides for other instances and fields do not disable this key field.
+   */
+  public function testUnrelatedOverridesPreserveLocalKeyEditing(): void {
+    $handler = $this->handler([], overrides: ['handlers' => [
+      'brevo' => ['settings' => ['list_id' => 99]],
+      'another_brevo' => ['settings' => ['api_key' => 'other-key']],
+    ]]);
+    $form = $handler->buildConfigurationForm([], new FormState());
+    self::assertTrue($form['brevo']['api_key']['#required']);
+    self::assertFalse($form['brevo']['api_key']['#disabled']);
+    $state = (new FormState())->setValues(['api_key' => 'replacement-local-key', 'list_id' => '8']);
+    $handler->submitConfigurationForm($form, $state);
+    self::assertSame('replacement-local-key', $handler->getConfiguration()['settings']['api_key']);
   }
 
   /**
@@ -200,7 +305,7 @@ final class WebformBrevoHandlerTest extends TestCase {
     }
   }
 
-  private function handler(array $responses, array $settings = [], ?array &$history = NULL): BrevoHandlerHarness {
+  private function handler(array $responses, array $settings = [], ?array &$history = NULL, array $overrides = [], bool $module_override = FALSE): BrevoHandlerHarness {
     $stack = HandlerStack::create(new MockHandler($responses));
     if ($history !== NULL) {
       $stack->push(Middleware::history($history));
@@ -209,11 +314,22 @@ final class WebformBrevoHandlerTest extends TestCase {
     $messages->method('render')->willReturn('Provider synchronization failed.');
     $account = $this->createMock(AccountProxyInterface::class);
     $account->method('hasPermission')->willReturn(FALSE);
+    $config = new ImmutableConfig('webform.webform.test_form', new MemoryStorage(), new EventDispatcher(), $this->createMock(TypedConfigManagerInterface::class));
+    $config->initWithData([]);
+    if ($module_override) {
+      $config->setModuleOverride($overrides);
+    }
+    else {
+      $config->setSettingsOverride($overrides);
+    }
+    $config_factory = $this->createMock(ConfigFactoryInterface::class);
+    $config_factory->method('get')->with('webform.webform.test_form')->willReturn($config);
     $handler = new BrevoHandlerHarness(
       new BrevoContactClient(new Client(['handler' => $stack])),
       $messages,
       $account,
       $settings,
+      $config_factory,
     );
     $webform = $this->createMock(WebformInterface::class);
     $webform->method('id')->willReturn('test_form');
@@ -233,18 +349,21 @@ final class BrevoHandlerHarness extends WebformBrevoHandler {
   public string $failureMessage = '';
   public string $failureState = '';
 
-  public function __construct(BrevoContactClient $client, WebformMessageManagerInterface $messages, AccountProxyInterface $account, array $settings) {
+  public function __construct(BrevoContactClient $client, WebformMessageManagerInterface $messages, AccountProxyInterface $account, array $settings, ConfigFactoryInterface $config_factory) {
     $this->configuration = $settings + [
       'api_key' => 'private-test-key', 'list_id' => 7,
       'completed_do' => TRUE, 'updated_do' => FALSE, 'deleted_do' => FALSE,
       'debug' => FALSE, 'completed_custom_data' => '', 'updated_custom_data' => '',
       'deleted_custom_data' => '', 'custom_data' => '', 'message' => '',
-      'messages' => [], 'error_url' => '', 'excluded_data' => [],
+      'messages' => [], 'error_url' => '', 'excluded_data' => [], 'method' => 'POST',
     ];
     $this->contactClient = $client;
     $this->messageManager = $messages;
     $this->currentUser = $account;
     $this->handler_id = 'brevo';
+    $this->pluginId = 'brevo';
+    $this->pluginDefinition = ['label' => 'Brevo'];
+    $this->configFactory = $config_factory;
   }
 
   public function deliver(string $state, WebformSubmissionInterface $submission): void {

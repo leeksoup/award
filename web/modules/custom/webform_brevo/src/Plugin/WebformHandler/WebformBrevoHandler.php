@@ -61,6 +61,34 @@ class WebformBrevoHandler extends RemotePostWebformHandler {
   /**
    * {@inheritdoc}
    */
+  public function getConfiguration() {
+    $configuration = parent::getConfiguration();
+    if ($this->getApiKeyOverride() !== NULL) {
+      // Plugin collections also serialize handlers outside their edit form.
+      // Never copy an effective override into exportable plugin settings.
+      $configuration['settings']['api_key'] = '';
+    }
+    return $configuration;
+  }
+
+  /**
+   * Returns this instance's effective key override, or NULL if none exists.
+   */
+  protected function getApiKeyOverride(): ?string {
+    $webform = $this->getWebform();
+    if (!$webform || !$webform->id() || !$this->getHandlerId()) {
+      return NULL;
+    }
+    $config = $this->configFactory->get('webform.webform.' . $webform->id());
+    $key = 'handlers.' . $this->getHandlerId() . '.settings.api_key';
+    // Empty overrides still count: a missing secret must not fall back to a
+    // stale key stored in the database or supplied through form input.
+    return $config->hasOverrides($key) ? (string) $config->get($key) : NULL;
+  }
+
+  /**
+   * {@inheritdoc}
+   */
   public function getSummary() {
     // Summaries must remain available even when the key is disabled or Brevo
     // is unavailable. Keep credentials out of the summary render array.
@@ -74,6 +102,7 @@ class WebformBrevoHandler extends RemotePostWebformHandler {
    */
   public function buildConfigurationForm(array $form, FormStateInterface $form_state) {
     $webform = $this->getWebform();
+    $api_key_overridden = $this->getApiKeyOverride() !== NULL;
 
     // Brevo settings.
     $form['brevo'] = [
@@ -84,10 +113,13 @@ class WebformBrevoHandler extends RemotePostWebformHandler {
     $form['brevo']['api_key'] = [
       '#type' => 'textfield',
       '#title' => $this->t('Your Brevo API key'),
-      '#description' => $this->t('The version 3 API key from Brevo developer site.'),
-      '#default_value' => $this->configuration['api_key'],
+      '#description' => $api_key_overridden
+        ? $this->t('Managed externally through a configuration override. The key is hidden and is not stored when this handler is saved. Update it at its external source.')
+        : $this->t('The version 3 API key from Brevo developer site. This value is stored in exportable configuration; use a configuration override to keep the key outside configuration.'),
+      '#default_value' => $api_key_overridden ? '' : $this->configuration['api_key'],
       '#pattern' => '(xkeysib\-).+',
-      '#required' => TRUE,
+      '#required' => !$api_key_overridden,
+      '#disabled' => $api_key_overridden,
     ];
     $form['brevo']['list_id'] = [
       '#type' => 'textfield',
@@ -280,6 +312,10 @@ class WebformBrevoHandler extends RemotePostWebformHandler {
    * {@inheritdoc}
    */
   public function submitConfigurationForm(array &$form, FormStateInterface $form_state) {
+    if ($this->getApiKeyOverride() !== NULL) {
+      // Enforce this server-side as well as disabling the field in the UI.
+      $form_state->setValue('api_key', '');
+    }
     parent::submitConfigurationForm($form, $form_state);
     $this->configuration['list_id'] = (int) $this->configuration['list_id'];
     foreach (['completed_do', 'updated_do', 'deleted_do'] as $key) {
@@ -339,7 +375,8 @@ class WebformBrevoHandler extends RemotePostWebformHandler {
       'attributes' => $attributes,
       'listIds' => [(int) $this->configuration['list_id']],
     ]);
-    $response = $this->contactClient->upsert((string) $this->configuration['api_key'], $contact);
+    $api_key = $this->getApiKeyOverride() ?? (string) $this->configuration['api_key'];
+    $response = $this->contactClient->upsert($api_key, $contact);
     if ($response->getStatusCode() < 200 || $response->getStatusCode() >= 300) {
       $this->reportFailure($state, $response);
       return;
