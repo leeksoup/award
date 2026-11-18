@@ -148,8 +148,22 @@ month for another choice. Booking, change, and cancellation send mail only to
 the non-empty learner-account email.
 
 Non-staff native registrant forms for configured VIP series are blocked so
-they cannot bypass the monthly quota. Staff with `administer vip sessions`
-retain Recurring Events' normal administrative tools.
+learners are directed to the quota-aware workflow. `VipRegistrantPolicy` also
+denies native update/delete access and enforces entity presave/predelete checks,
+including writes through entity-backed APIs that skip access checking. Both
+current and persisted event references are protected; changing a registrant's
+event cannot escape the guard. Series-level registration is protected too.
+
+Booking and entitlement cleanup services authorize only the particular entity
+being saved/deleted during their validated operation. Exceptions clear that
+authorization, and cancellation rolls back the registration and ledger together
+on failure. These trusted internal entry points are not public HTTP endpoints.
+
+Staff with `administer vip sessions` retain Recurring Events' normal
+administrative tools, subject to contrib's own permissions. Generic registrant
+administration alone is insufficient. Staff native edits are remediation and
+do not automatically update the monthly ledger; review that ledger after a
+native change. See the production setup guide for deployment and API checks.
 
 ## Membership and revocation safety
 

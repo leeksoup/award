@@ -82,6 +82,11 @@ final class PayPalWebhookTest extends KernelTestBase {
       $this->sdk,
       $this->createMock(EntitlementMailerInterface::class),
       $this->createMock(UrlGeneratorInterface::class),
+      new \Drupal\commerce_lms_entitlements\VipRegistrantPolicy(
+        $entity_type_manager,
+        $this->container->get('config.factory'),
+        $this->createMock(\Drupal\Core\Session\AccountProxyInterface::class),
+      ),
     );
     $flood = $this->createMock(FloodInterface::class);
     $flood->method('isAllowed')->willReturnCallback(function ($name, $threshold, $window, $identifier): bool {

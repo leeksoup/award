@@ -491,6 +491,12 @@ confirmed database and flood APIs, and the
 [official webhook integration guide](https://developer.paypal.com/api/rest/webhooks/rest/)
 confirmed that non-2xx responses trigger redelivery.
 
+Client-IP check (2026-11-18): the site owner confirmed that a Webform submission
+records the same public IP as their browser connection. This establishes the
+normal browser path only; forwarded-header spoofing and the webhook delivery
+path were not independently tested. No proxy settings were changed on this
+evidence.
+
 ### 8. Enforce VIP registrant policy below the form layer
 
 Affected code:
@@ -511,6 +517,38 @@ Implementation requirements:
 - allow the module's booking manager and explicitly authorized staff workflow;
 - review REST and other entity endpoints for `registrant`; and
 - retain the form alteration only as a usability measure.
+
+Implementation status (2026-11-18): `VipRegistrantPolicy` now supplies a
+forbidden update/delete decision for accounts without `administer vip sessions`
+on protected registrants,
+including anonymous edit/delete operations. Entity presave and predelete
+hooks also reject writes that skip access checks. Both a direct series
+reference and an instance's actual parent series are checked. The saved
+original is independently loaded to block moving a registration out of VIP
+protection or clearing its references before deletion.
+
+Only `administer vip sessions` retains the explicit native staff exception;
+general registrant permissions do not suffice. Booking and entitlement
+revocation services authorize only the exact entity object during their own
+save/delete operation, with exception-safe cleanup. Booking cancellation now
+rolls back both registration deletion and ledger mutation if either fails.
+Existing quota, cutoff, capacity, and booking locks remain in the manager.
+
+Recurring Events 3.0.0 source was checked: its generic registrant access
+permissions do not enforce VIP policy. Entity-backed REST/JSON:API writes use
+the same save/delete guards; this environment has no active-site API resource
+configuration to audit. Staff should verify enabled resources using the
+production setup guide. The original form alteration remains a UI measure.
+
+The new unit suite passed 14 tests/25 assertions, and the booking kernel suite
+passed 4 tests/18 assertions using an isolated Drupal 10.6.15 SQLite kernel.
+The kernel uses mocked contrib entity storage invoking the actual policy hooks
+and a real database for booking/registration transaction checks. The four
+affected entitlement kernel suites also passed (37 tests/206 assertions).
+An outdated lifetime-test fixture was missing `learner_email` and is now
+aligned with the existing runtime schema. No production schema changed.
+Actual native-route/API checks, production service-container deployment, and
+MariaDB concurrency checks remain to be validated on the site's staging copy.
 
 ### 9. Serialize financial state transitions
 

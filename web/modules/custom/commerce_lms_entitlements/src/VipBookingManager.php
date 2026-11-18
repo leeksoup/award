@@ -15,7 +15,7 @@ use Drupal\recurring_events_registration\RegistrationCreationService;
 /** Enforces VIP eligibility and one Recurring Events booking per month. */
 final class VipBookingManager {
 
-  public function __construct(private Connection $database, private EntityTypeManagerInterface $entityTypeManager, private ConfigFactoryInterface $configFactory, private TimeInterface $time, private LockBackendInterface $lock, private RegistrationCreationService $registration, private EntitlementMailerInterface $mailer, private VipGroupAccessChecker $accessChecker) {}
+  public function __construct(private Connection $database, private EntityTypeManagerInterface $entityTypeManager, private ConfigFactoryInterface $configFactory, private TimeInterface $time, private LockBackendInterface $lock, private RegistrationCreationService $registration, private EntitlementMailerInterface $mailer, private VipGroupAccessChecker $accessChecker, private VipRegistrantPolicy $registrantPolicy) {}
 
   public function hasAccess(int $uid): bool {
     return $this->accessChecker->hasAccess($uid);
@@ -102,10 +102,12 @@ final class VipBookingManager {
           'waitlist' => 0,
         ]);
         $registrant->setEventInstance($instance);
-        $registrant->save();
+        $this->registrantPolicy->saveManaged($registrant);
         if ($existing) {
           $old = $this->entityTypeManager->getStorage('registrant')->load((int) $existing['registrant_id']);
-          $old?->delete();
+          if ($old) {
+            $this->registrantPolicy->deleteManaged($old);
+          }
           $this->database->update('commerce_lms_vip_booking')->fields([
             'eventinstance_id' => $instance_id,
             'registrant_id' => (int) $registrant->id(),
@@ -158,8 +160,18 @@ final class VipBookingManager {
       }
       $account = $this->entityTypeManager->getStorage('user')->load($uid);
       $registrant = $this->entityTypeManager->getStorage('registrant')->load((int) $booking['registrant_id']);
-      $registrant?->delete();
-      $this->database->delete('commerce_lms_vip_booking')->condition('id', $booking['id'])->execute();
+      $transaction = $this->database->startTransaction();
+      try {
+        if ($registrant) {
+          $this->registrantPolicy->deleteManaged($registrant);
+        }
+        $this->database->delete('commerce_lms_vip_booking')->condition('id', $booking['id'])->execute();
+      }
+      catch (\Throwable $exception) {
+        $transaction->rollBack();
+        throw $exception;
+      }
+      unset($transaction);
       if ($account) {
         $this->notify('vip_booking_cancelled', $account->getEmail(), $instance, $start);
       }

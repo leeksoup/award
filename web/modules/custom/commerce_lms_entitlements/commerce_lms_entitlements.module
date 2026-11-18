@@ -8,6 +8,34 @@ declare(strict_types=1);
  */
 
 /**
+ * Implements hook_entity_access().
+ */
+function commerce_lms_entitlements_entity_access(\Drupal\Core\Entity\EntityInterface $entity, $operation, \Drupal\Core\Session\AccountInterface $account): \Drupal\Core\Access\AccessResultInterface {
+  if ($entity->getEntityTypeId() !== 'registrant') {
+    return \Drupal\Core\Access\AccessResult::neutral();
+  }
+  return \Drupal::service('commerce_lms_entitlements.vip_registrant_policy')->access($entity, $operation, $account);
+}
+
+/**
+ * Implements hook_entity_presave().
+ */
+function commerce_lms_entitlements_entity_presave(\Drupal\Core\Entity\EntityInterface $entity): void {
+  if ($entity->getEntityTypeId() === 'registrant') {
+    \Drupal::service('commerce_lms_entitlements.vip_registrant_policy')->assertMutationAllowed($entity);
+  }
+}
+
+/**
+ * Implements hook_entity_predelete().
+ */
+function commerce_lms_entitlements_entity_predelete(\Drupal\Core\Entity\EntityInterface $entity): void {
+  if ($entity->getEntityTypeId() === 'registrant') {
+    \Drupal::service('commerce_lms_entitlements.vip_registrant_policy')->assertMutationAllowed($entity);
+  }
+}
+
+/**
  * Implements hook_entity_insert().
  */
 function commerce_lms_entitlements_entity_insert(\Drupal\Core\Entity\EntityInterface $entity): void {

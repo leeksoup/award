@@ -87,6 +87,11 @@ final class InvitationClaimTest extends KernelTestBase {
       new \stdClass(),
       $this->createMock(\Drupal\commerce_lms_entitlements\Mailer\EntitlementMailerInterface::class),
       $this->createMock(\Drupal\Core\Routing\UrlGeneratorInterface::class),
+      new \Drupal\commerce_lms_entitlements\VipRegistrantPolicy(
+        $entity_type_manager,
+        $this->container->get('config.factory'),
+        $this->createMock(\Drupal\Core\Session\AccountProxyInterface::class),
+      ),
     );
   }
 

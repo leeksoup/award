@@ -220,6 +220,85 @@ manage purchaser Class membership automatically. Add teachers and test
 learners to the VIP Course or Class manually when they need access without a
 purchase.
 
+### VIP registration write protection
+
+Security remediation item 8 adds entity-level protection to configured VIP
+event series. Deploy the code and run `drush cr` to rebuild the service
+container and hook discovery. No update hook, new permission, or data migration
+is required for this slice. Keep `administer vip sessions` restricted to
+trusted staff; generic Recurring Events registrant administration does not
+bypass VIP protection. Staff still require the native Recurring Events
+permissions for the administrative operation they are performing.
+
+Normal learner booking, changes, and cancellation use `/vip-sessions` and the
+booking manager. Presave/predelete guards reject other writes to VIP
+registrants, including an attempt to move them into or out of a protected
+series. Protection also covers series-level registrations and conflicting
+series/instance references. Entitlement revocation retains its internal cleanup
+path when cron runs without a staff account. The native form restriction is
+only a usability measure.
+
+Run these checks on development/staging with test data and the normal
+`SIMPLETEST_DB` setup for kernel tests:
+
+```bash
+vendor/bin/phpunit -c "$PWD/web/core/phpunit.xml.dist" \
+  --filter 'VipRegistrantPolicyTest|VipBookingPolicyTest|InvitationClaimTest|LifetimePaymentTest|PayPalWebhookTest|SubscriptionReconciliationTest' \
+  web/modules/custom/commerce_lms_entitlements/tests/src
+```
+
+The new unit suite uses mocked entities with the actual module guard hooks.
+The booking kernel suite uses real ledger transactions and mocked contrib
+entity storage, including deletion failure after a database write. Both passed
+locally, along with the affected existing kernel suites, using Drupal 10.6.15
+and SQLite in an isolated runtime. Repeat the kernel checks on the site's
+MariaDB test database before production deployment, including concurrency tests
+against a last available seat.
+
+Before production, check these paths with an ordinary learner account:
+
+- `/vip-sessions` still books, changes, and cancels within the quota and cutoff.
+- Full sessions, missing hub access, and expired cutoffs are rejected.
+- Native registrant add/edit/delete paths for VIP series are blocked, even if
+  the account otherwise has generic registrant permissions. Staff with
+  `administer vip sessions` and the applicable native permission retain their
+  remediation access. Non-VIP registrations keep their existing behavior.
+- A missed payment or entitlement revocation still removes owned VIP bookings
+  and frees capacity through the normal reconciliation path.
+
+Inspect which entity API modules and registrant REST resources are enabled:
+
+```bash
+drush php:eval '
+$modules = \Drupal::moduleHandler();
+foreach (["rest", "jsonapi"] as $module) {
+  echo $module . ": " . ($modules->moduleExists($module) ? "enabled" : "disabled") . PHP_EOL;
+}
+$resource = \Drupal::service("config.storage")->read("rest.resource.entity.registrant");
+echo "Registrant REST resource: " . ($resource && !empty($resource["status"]) ? "enabled" : "not enabled") . PHP_EOL;
+if ($modules->moduleExists("jsonapi")) {
+  echo "JSON:API read-only: " . (\Drupal::config("jsonapi.settings")->get("read_only") ? "yes" : "no") . PHP_EOL;
+}
+'
+```
+
+If write APIs are already enabled, verify that a non-staff caller cannot create,
+update, move, or delete a protected VIP registrant through them. Do not enable
+additional production write endpoints merely to perform this check. Save/delete
+hooks reject callers that skip entity access checks, although such callers may
+receive an entity-storage exception rather than an HTTP 403 response. Raw SQL
+from privileged server code is outside the entity policy boundary.
+
+Native staff mutations are exceptional remediation operations; they do not
+automatically reconcile the module's monthly booking ledger. Review the
+affected ledger and actual registrants together after such a change. Use the
+protected booking manager for ordinary booking changes. No existing booking
+rows or ambiguous membership ownership flags are bulk-repaired by deployment.
+
+Rollback requires restoring the previous code and running `drush cr`. This
+removes the new entity guard, so restrict native registration and API writes
+while the protection is absent. Booking data is not changed by deployment.
+
 ## 6. Recreate Commerce promotions and coupons
 
 Open:

@@ -1,5 +1,21 @@
 # Codex context: Anu LMS to Drupal LMS migration
 
+## Current entitlement security slice
+
+On 2026-11-18 the site owner confirmed the Webform-recorded IP matches their
+browser's public IP. That verifies the normal browser path; spoofed forwarding
+headers and PayPal's delivery path are not independently verified. Security
+item 8 now adds registrant entity access/presave/predelete enforcement for VIP
+series, scoped internal writes for booking/revocation, and transactional booking
+cancellation. New unit/kernel tests and the affected entitlement kernel suites
+pass in an isolated Drupal 10.6.15 SQLite runtime: 55 tests/249 assertions.
+The lifetime suite's stale schema fixture now includes `learner_email`.
+Real native-route/API checks and MariaDB concurrency validation remain for
+staging. Deployment needs `drush cr` and no schema updates. Item 9 financial
+transition serialization is next; signed sandbox webhook redelivery and actual
+tier-change renewal verification remain open. See the security plan and
+production setup guide for the complete status and deployment checks.
+
 ## Current Webform Brevo side task
 
 The site owner confirmed PHPUnit passes and real Brevo contact creation on

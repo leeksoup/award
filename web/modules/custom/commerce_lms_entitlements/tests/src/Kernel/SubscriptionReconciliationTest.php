@@ -160,6 +160,11 @@ final class SubscriptionReconciliationTest extends KernelTestBase {
       $sdk_factory,
       $this->createMock(EntitlementMailerInterface::class),
       $this->createMock(UrlGeneratorInterface::class),
+      new \Drupal\commerce_lms_entitlements\VipRegistrantPolicy(
+        $entity_type_manager,
+        $this->container->get('config.factory'),
+        $this->createMock(\Drupal\Core\Session\AccountProxyInterface::class),
+      ),
     );
   }
 

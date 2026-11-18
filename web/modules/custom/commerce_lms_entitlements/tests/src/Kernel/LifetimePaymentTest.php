@@ -85,6 +85,7 @@ final class LifetimePaymentTest extends KernelTestBase {
         'purchase_type' => ['type' => 'varchar', 'length' => 16, 'not null' => TRUE],
         'purchaser_uid' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
         'learner_uid' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => FALSE],
+        'learner_email' => ['type' => 'varchar', 'length' => 254, 'not null' => FALSE],
         'invitation_id' => ['type' => 'varchar', 'length' => 128, 'not null' => FALSE],
         'order_id' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
         'payment_id' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => FALSE],
@@ -180,6 +181,11 @@ final class LifetimePaymentTest extends KernelTestBase {
       new \stdClass(),
       $mailer,
       $url_generator,
+      new \Drupal\commerce_lms_entitlements\VipRegistrantPolicy(
+        $entity_type_manager,
+        $this->container->get('config.factory'),
+        $this->createMock(\Drupal\Core\Session\AccountProxyInterface::class),
+      ),
     );
   }
 

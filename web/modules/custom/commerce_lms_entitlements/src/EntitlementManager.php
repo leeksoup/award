@@ -41,6 +41,7 @@ final class EntitlementManager {
     private object $sdkFactory,
     private EntitlementMailerInterface $mailer,
     private UrlGeneratorInterface $urlGenerator,
+    private VipRegistrantPolicy $registrantPolicy,
   ) {}
 
   /**
@@ -1078,7 +1079,9 @@ final class EntitlementManager {
       $bookings = $this->database->select('commerce_lms_vip_booking', 'b')->fields('b')->condition('uid', $entitlement['learner_uid'])->execute()->fetchAll();
       foreach ($bookings as $booking) {
         $registrant = $this->entityTypeManager->getStorage('registrant')->load((int) $booking->registrant_id);
-        $registrant?->delete();
+        if ($registrant) {
+          $this->registrantPolicy->deleteManaged($registrant);
+        }
       }
       $this->database->delete('commerce_lms_vip_booking')->condition('uid', $entitlement['learner_uid'])->execute();
     }
