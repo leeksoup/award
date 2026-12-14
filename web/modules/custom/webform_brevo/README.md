@@ -9,6 +9,10 @@ fields, response messages, and submission state settings remain compatible
 with the site's previous custom handler. Summary and settings rendering do
 not contact Brevo. Only enabled submission states send requests.
 
+The handler's validator supports Webform 6.3.2's `void` return type and validates
+the Brevo form directly. Remote Post's custom HTTP options validator expects
+fields that this form does not expose; SDK requests do not use those options.
+
 The handler extends Webform's maintained Remote Post implementation for
 data mapping, tokens, and controlled error messages. The SDK adapter catches
 `Brevo\Client\ApiException`, reads its supported response body/header methods,

@@ -1,5 +1,29 @@
 # Move the custom Brevo handler out of Webform
 
+## Webform 6.3.2 compatibility repair
+
+Webform 6.3.2 adds a `void` return type to Remote Post's configuration validator.
+The Brevo override must declare the same return type or PHP refuses to load
+the class, preventing Drupal from bootstrapping. The updated parent validator
+also requires Remote Post's `custom_options` form element, which the Brevo
+form does not provide. Brevo now validates its own list ID without invoking
+that Remote Post-only validation. API calls use the SDK adapter and do not
+consume Remote Post custom HTTP options.
+
+Deploy the updated `WebformBrevoHandler.php` before running `drush cr`.
+No schema update, module reinstall, configuration import, or dependency
+rollback is required for this repair. Existing file-based credential overrides
+remain in place. Verify that Drupal loads, the Brevo settings form saves with
+its externally managed key field blank/disabled, and a test submission still
+creates or updates a contact. Confirm the stored key remains empty afterward.
+
+The unit suite passed 29 tests and 113 assertions against both the released
+Webform 6.3.2 source and the supplied 6.3.1 reference source, using Drupal
+10.6.23 and Brevo SDK 1.0.2 in an isolated runtime with mocked HTTP. The tests
+cover class loading, settings validation without the custom-options element,
+invalid list IDs, external-key preservation, and contact delivery. These are
+repository checks, not confirmation of deployment on the affected site.
+
 ## Deployment
 
 This module replaces the custom `brevo` plugin previously placed at

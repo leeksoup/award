@@ -300,8 +300,10 @@ class WebformBrevoHandler extends RemotePostWebformHandler {
   /**
    * {@inheritdoc}
    */
-  public function validateConfigurationForm(array &$form, FormStateInterface $form_state) {
-    parent::validateConfigurationForm($form, $form_state);
+  public function validateConfigurationForm(array &$form, FormStateInterface $form_state): void {
+    // Remote Post's validator expects its custom_options form element. Brevo
+    // provides its own form and sends requests through the SDK adapter, which
+    // does not consume those options. Validate the Brevo-specific fields here.
     $list_id = (string) $form_state->getValue('list_id');
     if (!ctype_digit($list_id) || (int) $list_id < 1) {
       $form_state->setErrorByName('list_id', $this->t('Enter a positive Brevo list ID.'));

@@ -92,6 +92,30 @@ final class WebformBrevoHandlerTest extends TestCase {
   }
 
   /**
+   * The Brevo form validates without Remote Post's custom-options element.
+   *
+   * @dataProvider listIdProvider
+   */
+  public function testConfigurationValidationUsesBrevoFields(string $list_id, bool $valid): void {
+    $handler = $this->handler([]);
+    $state = (new FormState())->setValues(['list_id' => $list_id]);
+    $form = ['settings' => $handler->buildConfigurationForm([], $state)];
+    self::assertArrayNotHasKey('custom_options', $form['settings']['additional']);
+    $handler->validateConfigurationForm($form, $state);
+    self::assertSame(!$valid, isset($state->getErrors()['list_id']));
+  }
+
+  public static function listIdProvider(): array {
+    return [
+      'positive ID' => ['7', TRUE],
+      'zero' => ['0', FALSE],
+      'negative' => ['-1', FALSE],
+      'non-numeric' => ['not-a-list', FALSE],
+      'fractional' => ['7.5', FALSE],
+    ];
+  }
+
+  /**
    * Overrides stay out of the settings form and serialized configuration.
    *
    * @dataProvider externalKeyProvider
