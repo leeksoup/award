@@ -539,6 +539,12 @@ final class EntitlementManager {
       || !in_array($entitlement['status'], ['pending', 'active', 'suspended', 'cancelled', 'plan_mismatch'], TRUE)) {
       return;
     }
+    // A GET started before purchaser cancellation may return stale ACTIVE
+    // state after cancellation completes. Never restore access from that reply.
+    if (!empty($entitlement['cancellation_requested'])
+      && !in_array($remote['status'] ?? '', ['CANCELLED', 'EXPIRED'], TRUE)) {
+      return;
+    }
     try {
       $decision = $this->validateRemoteSubscription($entitlement, $remote);
     }
@@ -608,6 +614,12 @@ final class EntitlementManager {
 
   /** Quarantines a mismatch without accepting a new paid-through date. */
   private function recordSubscriptionMismatch(array $entitlement, array $remote, string $reason): void {
+    $transaction = $this->database->startTransaction();
+    $entitlement = $this->database->select('commerce_lms_entitlement', 'e')->fields('e')->condition('eid', (int) $entitlement['eid'])->forUpdate()->execute()->fetchAssoc();
+    if (!$entitlement || !empty($entitlement['guarantee_requested'])
+      || !in_array($entitlement['status'], ['pending', 'active', 'suspended', 'cancelled', 'plan_mismatch'], TRUE)) {
+      return;
+    }
     $this->update((int) $entitlement['eid'], ['status' => 'plan_mismatch']);
     $this->logger->error('PayPal authorization mismatch for entitlement @eid, subscription @subscription, plan @plan: @reason', [
       '@eid' => $entitlement['eid'],
@@ -689,6 +701,19 @@ final class EntitlementManager {
    * gateway response cannot prevent unrelated expiry revocations.
    */
   public function reconcile(): void {
+    // A crash or local removal failure after reserving a guarantee must leave
+    // access revocation retryable without automatically issuing another refund.
+    $refund_ids = $this->database->select('commerce_lms_entitlement', 'e')->fields('e', ['eid'])->condition('status', ['guarantee_refund_pending', 'guarantee_refunded'], 'IN')->isNotNull('guarantee_requested')->execute()->fetchCol();
+    foreach ($refund_ids as $id) {
+      try {
+        if ($entitlement = $this->load((int) $id)) {
+          $this->revoke($entitlement);
+        }
+      }
+      catch (\Throwable $e) {
+        $this->logger->error('Guarantee access revocation failed for entitlement @eid: @message', ['@eid' => $id, '@message' => $e->getMessage()]);
+      }
+    }
     // Lifetime purchases also receive live bundle changes. Retry learner
     // resolution and invitations here while reconciling their current targets.
     // Recurring purchases reconcile after remote validation below.
@@ -713,7 +738,10 @@ final class EntitlementManager {
       }
     }
 
-    $ids = $this->database->select('commerce_lms_entitlement', 'e')->fields('e', ['eid'])->condition('status', 'cancelled')->condition('access_through', $this->time->getRequestTime(), '<=')->execute()->fetchCol();
+    $expiry = $this->database->select('commerce_lms_entitlement', 'e');
+    $expiry->fields('e', ['eid'])->condition($expiry->orConditionGroup()->condition('status', 'cancelled')->isNotNull('cancellation_requested'));
+    $expiry->condition($expiry->orConditionGroup()->condition('access_through', $this->time->getRequestTime(), '<=')->isNull('access_through'));
+    $ids = $expiry->execute()->fetchCol();
     foreach ($ids as $id) { if ($entitlement = $this->load((int) $id)) { $this->revoke($entitlement); } }
     $ids = $this->database->select('commerce_lms_entitlement', 'e')->fields('e', ['eid'])->condition('status', 'plan_mismatch')->execute()->fetchCol();
     foreach ($ids as $id) {
@@ -757,6 +785,7 @@ final class EntitlementManager {
     $row = $this->database->select('commerce_lms_plan_change', 'p')
       ->fields('p')
       ->condition('eid', $eid)
+      ->condition('status', ['approval_pending', 'approved'], 'IN')
       ->orderBy('id', 'DESC')
       ->range(0, 1)
       ->execute()
@@ -771,7 +800,9 @@ final class EntitlementManager {
 
   /** Returns TRUE while an entitlement is inside its 40 calendar-day guarantee. */
   public function isGuaranteeEligible(array $entitlement): bool {
-    if (($entitlement['source'] ?? 'commerce_paypal') !== 'commerce_paypal' || empty($entitlement['activated'])) {
+    if (($entitlement['source'] ?? 'commerce_paypal') !== 'commerce_paypal' || empty($entitlement['activated'])
+      || !empty($entitlement['guarantee_requested']) || !empty($entitlement['refund_id'])
+      || !in_array($entitlement['status'], ['active', 'suspended', 'cancelled'], TRUE)) {
       return FALSE;
     }
     $activated = (new \DateTimeImmutable('@' . $entitlement['activated']))->setTimezone(new \DateTimeZone('UTC'));
@@ -1013,6 +1044,9 @@ final class EntitlementManager {
         ->execute()
         ->fetchAssoc();
       if (!$entitlement || !empty($entitlement['guarantee_requested']) || empty($entitlement['learner_uid'])) {
+        return;
+      }
+      if (!empty($entitlement['cancellation_requested']) && (int) $entitlement['access_through'] <= $this->time->getRequestTime()) {
         return;
       }
       $paid_through = $entitlement['status'] === 'cancelled'

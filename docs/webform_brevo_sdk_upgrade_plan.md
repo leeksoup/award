@@ -27,15 +27,15 @@ Relative to the [entitlement security remediation plan](commerce_lms_entitlement
 | --- | --- |
 | Known Drupal/module vulnerabilities and the Webform compatibility repair | First: preserve a working, security-updated site. |
 | Item 8: staging validation and deployment of VIP entity protection | Higher when VIP registration is exposed; validate before relying on that boundary. |
-| Item 9: serialize refunds, cancellations, and tier changes | Higher: concurrent requests can have financial and authorization effects. |
+| Item 9: staging validation and deployment of financial transition protection | Higher: concurrent requests can have financial and authorization effects. |
 | Item 5: actual renewal-boundary verification | Higher when due; resolve failures affecting paid access promptly. |
 | Exposed production credentials or unresolved live payment/access incidents | Higher; address confirmed exposure or customer impact immediately. |
 | Restricted admin permissions, generic unexpected-error messages, HTTP timeouts | Useful hardening; small fixes can precede or accompany the next security slice. |
 | Retention/minimal-payload work, sandbox record cleanup, unused campaign configuration | Schedule according to exposure and operational impact; these need not all finish before this migration. |
 | Order-deletion lifecycle | Prioritize before ordinary deletion of subscription-backed orders; do not substitute blind cleanup for it. |
 
-Default sequence: complete the security-update deployment, validate item 8,
-implement item 9, and schedule this migration as a separate release. Perform
+Default sequence: complete the security-update deployment, validate and deploy
+items 8 and 9, and schedule this migration as a separate release. Perform
 renewal checks when their billing boundary becomes available. The SDK upgrade
 does not need to wait for every lower-priority retention or cleanup task.
 

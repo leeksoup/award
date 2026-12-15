@@ -4,9 +4,8 @@ declare(strict_types=1);
 
 namespace Drupal\commerce_lms_entitlements\Form;
 
+use Drupal\commerce_lms_entitlements\CancellationManager;
 use Drupal\commerce_lms_entitlements\EntitlementManager;
-use Drupal\commerce_lms_entitlements\PayPalSubscriptionOperations;
-use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Form\ConfirmFormBase;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Url;
@@ -17,10 +16,10 @@ use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 final class CancelEntitlementForm extends ConfirmFormBase {
   private ?array $entitlement = NULL;
 
-  public function __construct(private EntitlementManager $manager, private PayPalSubscriptionOperations $paypal, private EntityTypeManagerInterface $entityTypeManager) {}
+  public function __construct(private EntitlementManager $manager, private CancellationManager $cancellations) {}
 
   public static function create(ContainerInterface $container): static {
-    return new static($container->get('commerce_lms_entitlements.manager'), $container->get('commerce_lms_entitlements.paypal_operations'), $container->get('entity_type.manager'));
+    return new static($container->get('commerce_lms_entitlements.manager'), $container->get('commerce_lms_entitlements.cancellation_manager'));
   }
 
   public function getFormId(): string { return 'commerce_lms_entitlements_cancel'; }
@@ -47,47 +46,18 @@ final class CancelEntitlementForm extends ConfirmFormBase {
   }
 
   public function submitForm(array &$form, FormStateInterface $form_state): void {
-    $entitlement = $this->manager->load((int) $form_state->getValue('eid'));
-    if (!$entitlement || ($entitlement['source'] ?? 'commerce_paypal') !== 'commerce_paypal'
-      || (int) $entitlement['purchaser_uid'] !== (int) $this->currentUser()->id()) {
-      throw new AccessDeniedHttpException();
-    }
-    $gateway = $this->gateway($entitlement);
+    $eid = (int) $form_state->getValue('eid');
     try {
-      $guarantee = (bool) $form_state->getValue('guarantee') && $this->manager->isGuaranteeEligible($entitlement);
-      if ($entitlement['purchase_type'] === 'recurring') {
-        if (empty($entitlement['paypal_subscription_id'])) {
-          throw new \RuntimeException('The PayPal subscription is not yet available for cancellation.');
-        }
-        $remote = $this->paypal->cancel($gateway, (string) $entitlement['paypal_subscription_id']);
-        $this->manager->applyRemoteSubscription($entitlement, $remote);
-      }
-      if ($guarantee) {
-        $this->manager->update((int) $entitlement['eid'], ['guarantee_requested' => \Drupal::time()->getRequestTime()]);
-        $this->manager->revokeImmediately($this->manager->load((int) $entitlement['eid']));
-        try {
-          $refund_id = $this->paypal->refundCapture($gateway, (string) $entitlement['initial_capture_id']);
-          $this->manager->update((int) $entitlement['eid'], ['status' => 'guarantee_refunded', 'refund_id' => $refund_id, 'access_through' => NULL]);
-        }
-        catch (\Throwable $e) {
-          $this->manager->update((int) $entitlement['eid'], ['status' => 'guarantee_refund_pending', 'access_through' => NULL]);
-          $this->getLogger('commerce_lms_entitlements')->error('Guarantee refund for entitlement @eid requires recovery: @message', ['@eid' => $entitlement['eid'], '@message' => $e->getMessage()]);
-        }
-      }
-      $this->messenger()->addStatus($this->t('Your cancellation request has been sent to PayPal.'));
+      $this->cancellations->cancel($eid, (int) $this->currentUser()->id(), (bool) $form_state->getValue('guarantee'));
+      $this->messenger()->addStatus($form_state->getValue('guarantee')
+        ? $this->t('Your guarantee refund has been completed.')
+        : $this->t('Your subscription has been cancelled.'));
     }
     catch (\Throwable $e) {
-      $this->messenger()->addError($this->t('PayPal could not process the cancellation. Please contact support.'));
-      $this->getLogger('commerce_lms_entitlements')->error('Cancellation for entitlement @eid failed: @message', ['@eid' => $entitlement['eid'], '@message' => $e->getMessage()]);
+      $this->messenger()->addError($this->t('Your request could not be confirmed. Please contact support before trying again.'));
+      $this->getLogger('commerce_lms_entitlements')->error('Cancellation for entitlement @eid failed: @message', ['@eid' => $eid, '@message' => $e->getMessage()]);
     }
     $form_state->setRedirectUrl($this->getCancelUrl());
   }
 
-  private function gateway(array $entitlement): object {
-    $order = $this->entityTypeManager->getStorage('commerce_order')->load($entitlement['order_id']);
-    $gateway_id = $order?->get('payment_gateway')->target_id;
-    $gateway = $gateway_id ? $this->entityTypeManager->getStorage('commerce_payment_gateway')->load($gateway_id) : NULL;
-    if (!$gateway) { throw new \RuntimeException('The order payment gateway no longer exists.'); }
-    return $gateway;
-  }
 }

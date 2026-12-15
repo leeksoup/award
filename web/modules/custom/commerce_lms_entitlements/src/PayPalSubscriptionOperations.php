@@ -6,6 +6,7 @@ namespace Drupal\commerce_lms_entitlements;
 
 use GuzzleHttp\ClientInterface;
 use GuzzleHttp\Exception\RequestException;
+use Psr\Http\Message\ResponseInterface;
 
 /**
  * Performs PayPal API operations not exposed by the contributed checkout SDK.
@@ -45,7 +46,7 @@ final class PayPalSubscriptionOperations {
   public function fetchPlan(object $gateway, string $plan_id): array {
     $config = $gateway->getPluginConfiguration();
     $base = $this->baseUrl($config);
-    $response = $this->client->get($base . '/v1/billing/plans/' . rawurlencode($plan_id), [
+    $response = $this->request('GET', $base . '/v1/billing/plans/' . rawurlencode($plan_id), [
       'headers' => [
         'Authorization' => 'Bearer ' . $this->accessToken($base, $config),
         'Content-Type' => 'application/json',
@@ -61,7 +62,7 @@ final class PayPalSubscriptionOperations {
     $base = $this->baseUrl($config);
     $plan = $this->normalizePlanAmounts($plan);
     try {
-      $response = $this->client->post($base . '/v1/billing/plans', [
+      $response = $this->request('POST', $base . '/v1/billing/plans', [
         'headers' => [
           'Authorization' => 'Bearer ' . $this->accessToken($base, $config),
           'Content-Type' => 'application/json',
@@ -128,7 +129,7 @@ final class PayPalSubscriptionOperations {
     $config = $gateway->getPluginConfiguration();
     $base = $this->baseUrl($config);
     $token = $this->accessToken($base, $config);
-    $response = $this->client->post($base . '/v1/billing/subscriptions/' . rawurlencode($subscription_id) . '/cancel', [
+    $response = $this->request('POST', $base . '/v1/billing/subscriptions/' . rawurlencode($subscription_id) . '/cancel', [
       'headers' => ['Authorization' => 'Bearer ' . $token],
       'json' => ['reason' => 'Cancelled by purchaser through Drupal.'],
     ]);
@@ -142,7 +143,7 @@ final class PayPalSubscriptionOperations {
   public function fetchSubscription(object $gateway, string $subscription_id): array {
     $config = $gateway->getPluginConfiguration();
     $base = $this->baseUrl($config);
-    $response = $this->client->get($base . '/v1/billing/subscriptions/' . rawurlencode($subscription_id), ['headers' => ['Authorization' => 'Bearer ' . $this->accessToken($base, $config)]]);
+    $response = $this->request('GET', $base . '/v1/billing/subscriptions/' . rawurlencode($subscription_id), ['headers' => ['Authorization' => 'Bearer ' . $this->accessToken($base, $config)]]);
     return json_decode((string) $response->getBody(), TRUE, 512, JSON_THROW_ON_ERROR);
   }
 
@@ -152,7 +153,7 @@ final class PayPalSubscriptionOperations {
   public function revise(object $gateway, string $subscription_id, string $plan_id, string $return_url, string $cancel_url, string $request_id): string {
     $config = $gateway->getPluginConfiguration();
     $base = $this->baseUrl($config);
-    $response = $this->client->post($base . '/v1/billing/subscriptions/' . rawurlencode($subscription_id) . '/revise', [
+    $response = $this->request('POST', $base . '/v1/billing/subscriptions/' . rawurlencode($subscription_id) . '/revise', [
       'headers' => [
         'Authorization' => 'Bearer ' . $this->accessToken($base, $config),
         'Content-Type' => 'application/json',
@@ -184,12 +185,22 @@ final class PayPalSubscriptionOperations {
   public function refundCapture(object $gateway, string $capture_id): string {
     $config = $gateway->getPluginConfiguration();
     $base = $this->baseUrl($config);
-    $response = $this->client->post($base . '/v2/payments/captures/' . rawurlencode($capture_id) . '/refund', ['headers' => ['Authorization' => 'Bearer ' . $this->accessToken($base, $config)]]);
+    $response = $this->request('POST', $base . '/v2/payments/captures/' . rawurlencode($capture_id) . '/refund', ['headers' => ['Authorization' => 'Bearer ' . $this->accessToken($base, $config), 'PayPal-Request-Id' => 'lms-r-' . substr(hash('sha256', $capture_id), 0, 32)]]);
     $body = json_decode((string) $response->getBody(), TRUE, 512, JSON_THROW_ON_ERROR);
-    if (empty($body['id'])) {
-      throw new \RuntimeException('PayPal did not return a refund ID.');
+    if (empty($body['id']) || ($body['status'] ?? '') !== 'COMPLETED') {
+      throw new \RuntimeException('PayPal refund requires verification before it can be marked complete.');
     }
     return (string) $body['id'];
+  }
+
+  /** Bounds each network operation well within the financial lock lease. */
+  private function request(string $method, string $url, array $options): ResponseInterface {
+    return $this->client->request($method, $url, $options + [
+      'connect_timeout' => 5,
+      'timeout' => 20,
+      'allow_redirects' => FALSE,
+      'http_errors' => TRUE,
+    ]);
   }
 
   /** Obtains a short-lived OAuth token without persisting a duplicate secret. */
@@ -199,7 +210,7 @@ final class PayPalSubscriptionOperations {
     if ($client_id === '' || $secret === '') {
       throw new \RuntimeException('The PayPal payment gateway is missing API credentials.');
     }
-    $response = $this->client->post($base . '/v1/oauth2/token', ['auth' => [$client_id, $secret], 'form_params' => ['grant_type' => 'client_credentials']]);
+    $response = $this->request('POST', $base . '/v1/oauth2/token', ['auth' => [$client_id, $secret], 'form_params' => ['grant_type' => 'client_credentials']]);
     $body = json_decode((string) $response->getBody(), TRUE, 512, JSON_THROW_ON_ERROR);
     if (empty($body['access_token'])) {
       throw new \RuntimeException('PayPal did not return an access token.');
@@ -220,7 +231,7 @@ final class PayPalSubscriptionOperations {
     $items = [];
     $page = 1;
     do {
-      $response = $this->client->get($base . $path, [
+      $response = $this->request('GET', $base . $path, [
         'headers' => $extra_headers + [
           'Authorization' => 'Bearer ' . $token,
           'Content-Type' => 'application/json',

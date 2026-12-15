@@ -46,9 +46,15 @@ services:
     class: Drupal\commerce_lms_entitlements\Routing\RouteSubscriber
     tags:
       - { name: event_subscriber }
+  commerce_lms_entitlements.financial_transition_lock:
+    class: Drupal\commerce_lms_entitlements\FinancialTransitionLock
+    arguments: ['@lock']
+  commerce_lms_entitlements.cancellation_manager:
+    class: Drupal\commerce_lms_entitlements\CancellationManager
+    arguments: ['@database', '@commerce_lms_entitlements.manager', '@commerce_lms_entitlements.paypal_operations', '@entity_type.manager', '@commerce_lms_entitlements.financial_transition_lock', '@datetime.time']
   commerce_lms_entitlements.plan_change_manager:
     class: Drupal\commerce_lms_entitlements\PlanChangeManager
-    arguments: ['@database', '@entity_type.manager', '@datetime.time', '@commerce_lms_entitlements.manager', '@commerce_lms_entitlements.paypal_operations']
+    arguments: ['@database', '@entity_type.manager', '@datetime.time', '@commerce_lms_entitlements.manager', '@commerce_lms_entitlements.paypal_operations', '@commerce_lms_entitlements.financial_transition_lock']
   commerce_lms_entitlements.vip_booking_manager:
     class: Drupal\commerce_lms_entitlements\VipBookingManager
     arguments: ['@database', '@entity_type.manager', '@config.factory', '@datetime.time', '@lock', '@recurring_events_registration.creation_service', '@Drupal\commerce_lms_entitlements\Mailer\EntitlementMailerInterface', '@commerce_lms_entitlements.vip_group_access_checker', '@commerce_lms_entitlements.vip_registrant_policy']

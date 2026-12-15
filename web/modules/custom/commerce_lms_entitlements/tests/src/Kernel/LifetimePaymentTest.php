@@ -103,6 +103,7 @@ final class LifetimePaymentTest extends KernelTestBase {
         'status' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE, 'default' => 'pending'],
         'activated' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => FALSE],
         'access_through' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => FALSE],
+        'cancellation_requested' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => FALSE],
         'guarantee_requested' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => FALSE],
         'created' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
         'changed' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],

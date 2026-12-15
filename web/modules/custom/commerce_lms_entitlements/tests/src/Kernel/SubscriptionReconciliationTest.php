@@ -51,6 +51,7 @@ final class SubscriptionReconciliationTest extends KernelTestBase {
   protected function setUp(): void {
     parent::setUp();
     $this->database = $this->container->get('database');
+    $this->container->set('lock', new \Drupal\Core\Lock\DatabaseLockBackend($this->database));
     require_once dirname(__DIR__, 3) . '/commerce_lms_entitlements.install';
     $schema = commerce_lms_entitlements_schema();
     foreach (['commerce_lms_entitlement', 'commerce_lms_plan_change', 'commerce_lms_entitlement_membership', 'commerce_lms_vip_booking'] as $table) {
@@ -142,6 +143,7 @@ final class SubscriptionReconciliationTest extends KernelTestBase {
     $this->entityTypeManager = $entity_type_manager;
     $time = $this->createMock(TimeInterface::class);
     $time->method('getRequestTime')->willReturnCallback(fn (): int => $this->now);
+    $time->method('getCurrentTime')->willReturnCallback(fn (): int => $this->now);
     $this->time = $time;
     // Force a failed remote refresh after cron has checked the local deadline.
     $sdk_factory = new class {
@@ -188,7 +190,7 @@ final class SubscriptionReconciliationTest extends KernelTestBase {
     $operations = new PayPalSubscriptionOperations(new Client([
       'handler' => HandlerStack::create(new MockHandler($responses)),
     ]));
-    $changes = new PlanChangeManager($this->database, $this->entityTypeManager, $this->time, $this->manager, $operations);
+    $changes = new PlanChangeManager($this->database, $this->entityTypeManager, $this->time, $this->manager, $operations, new \Drupal\commerce_lms_entitlements\FinancialTransitionLock($this->container->get('lock')));
     $url_generator = $this->createMock(UrlGeneratorInterface::class);
     $url_generator->method('generateFromRoute')->willReturn('https://staging.example.com/revision-return');
     $this->container->set('url_generator', $url_generator);
@@ -331,6 +333,340 @@ final class SubscriptionReconciliationTest extends KernelTestBase {
     $this->manager->applyRemoteSubscription($this->manager->load($eid), $remote);
     self::assertFalse($this->vipMember);
     self::assertSame('suspended', $this->manager->load($eid)['status']);
+  }
+
+  /** Refund reservation survives failures and duplicate purchaser submissions. */
+  public function testGuaranteeRefundIsIssuedOnlyOnce(): void {
+    $eid = $this->insertEntitlement(['status' => 'active', 'activated' => self::NOW - 500, 'purchase_type' => 'lifetime', 'paypal_subscription_id' => NULL, 'initial_capture_id' => 'CAPTURE-1']);
+    $history = [];
+    $operations = $this->operations([['id' => 'REFUND-1', 'status' => 'COMPLETED']], $history);
+    $cancel = $this->cancellations($operations);
+    $cancel->cancel($eid, 7, TRUE);
+    self::assertSame('guarantee_refunded', $this->manager->load($eid)['status']);
+    self::assertSame('REFUND-1', $this->manager->load($eid)['refund_id']);
+    self::assertFalse($this->manager->isGuaranteeEligible($this->manager->load($eid)));
+    try {
+      $cancel->cancel($eid, 7, TRUE);
+      self::fail('A second refund must be rejected.');
+    }
+    catch (\DomainException) {
+      self::assertCount(2, $history);
+    }
+    self::assertNotEmpty($history[1]['request']->getHeaderLine('PayPal-Request-Id'));
+  }
+
+  /** A lost response retains a refund reservation and blocks a fresh request. */
+  public function testUncertainRefundCannotBeResubmitted(): void {
+    $eid = $this->insertEntitlement(['status' => 'active', 'activated' => self::NOW - 500, 'purchase_type' => 'lifetime', 'paypal_subscription_id' => NULL, 'initial_capture_id' => 'CAPTURE-1']);
+    $history = [];
+    $operations = $this->operations([new \GuzzleHttp\Exception\ConnectException('Simulated lost refund response.', new \GuzzleHttp\Psr7\Request('POST', 'https://api-m.sandbox.paypal.com/refund'))], $history);
+    $cancel = $this->cancellations($operations);
+    try {
+      $cancel->cancel($eid, 7, TRUE);
+      self::fail('The network failure must propagate.');
+    }
+    catch (\GuzzleHttp\Exception\ConnectException) {
+      self::assertSame('guarantee_refund_pending', $this->manager->load($eid)['status']);
+      self::assertSame(self::NOW, (int) $this->manager->load($eid)['guarantee_requested']);
+    }
+    try {
+      $cancel->cancel($eid, 7, TRUE);
+      self::fail('An uncertain refund must require recovery.');
+    }
+    catch (\DomainException) {
+      self::assertCount(2, $history);
+    }
+  }
+
+  /** Cancellation cannot be repeated or overwritten by an earlier ACTIVE GET. */
+  public function testCancellationFencesStaleRemoteAndTierRequests(): void {
+    $eid = $this->insertEntitlement(['status' => 'active', 'activated' => self::NOW - 500, 'access_through' => self::NOW + 100]);
+    $old = $this->manager->load($eid);
+    $remote = $this->remote('P-BASE');
+    $remote['status'] = 'CANCELLED';
+    unset($remote['billing_info']['next_billing_time']);
+    $history = [];
+    $operations = $this->operations([new Response(204), $remote], $history);
+    $cancel = $this->cancellations($operations);
+    $cancel->cancel($eid, 7, FALSE);
+    self::assertSame('cancelled', $this->manager->load($eid)['status']);
+    $this->manager->applyRemoteSubscription($old, $this->remote('P-BASE'));
+    self::assertSame('cancelled', $this->manager->load($eid)['status']);
+    self::assertSame(self::NOW + 100, (int) $this->manager->load($eid)['access_through']);
+    try {
+      $cancel->cancel($eid, 7, FALSE);
+      self::fail('Duplicate cancellation must be rejected.');
+    }
+    catch (\DomainException) {
+      self::assertCount(4, $history);
+    }
+    $this->expectException(\DomainException::class);
+    $this->changes($operations)->request($eid, 7);
+  }
+
+  /** Ownership is rechecked at execution, even if a form was built earlier. */
+  public function testCancellationRechecksOwnership(): void {
+    $eid = $this->insertEntitlement(['status' => 'active', 'activated' => self::NOW - 500]);
+    $this->manager->update($eid, ['purchaser_uid' => 8]);
+    $history = [];
+    try {
+      $this->cancellations($this->operations([], $history))->cancel($eid, 7, FALSE);
+      self::fail('A former owner cannot cancel.');
+    }
+    catch (\DomainException) {
+      self::assertSame([], $history);
+      self::assertNull($this->manager->load($eid)['cancellation_requested']);
+    }
+  }
+
+  /** Pending cancellation is durable even if PayPal returns no usable reply. */
+  public function testUncertainCancellationExpiresAtLastPaidBoundary(): void {
+    $eid = $this->insertEntitlement(['status' => 'active', 'activated' => self::NOW - 500, 'access_through' => self::NOW + 10, 'vip_active' => 1]);
+    $this->insertVipMembership($eid);
+    $history = [];
+    $operations = $this->operations([new Response(500)], $history);
+    try {
+      $this->cancellations($operations)->cancel($eid, 7, FALSE);
+      self::fail('The failed cancellation must propagate.');
+    }
+    catch (\GuzzleHttp\Exception\ServerException) {
+      self::assertSame(self::NOW, (int) $this->manager->load($eid)['cancellation_requested']);
+    }
+    $this->now += 11;
+    $this->manager->reconcile();
+    self::assertFalse($this->vipMember);
+    self::assertCount(2, $history);
+  }
+
+  /** A failed revision retains its reservation, preventing a second revise. */
+  public function testUncertainRevisionCannotBeRepeated(): void {
+    $eid = $this->insertEntitlement(['status' => 'active', 'activated' => self::NOW - 500]);
+    $plan = ['status' => 'ACTIVE', 'product_id' => 'PROD-TEST', 'billing_cycles' => [['tenure_type' => 'REGULAR', 'frequency' => ['interval_unit' => 'MONTH', 'interval_count' => 1]]]];
+    $history = [];
+    $operations = $this->operations([$this->remote('P-BASE'), $plan, $plan, new Response(500)], $history);
+    $generator = $this->createMock(UrlGeneratorInterface::class);
+    $generator->method('generateFromRoute')->willReturn('https://staging.example.com/return');
+    $this->container->set('url_generator', $generator);
+    $changes = $this->changes($operations);
+    try {
+      $changes->request($eid, 7);
+      self::fail('The failed revision must propagate.');
+    }
+    catch (\GuzzleHttp\Exception\ServerException) {
+      self::assertSame('approval_pending', $this->manager->pendingPlanChange($eid)['status']);
+    }
+    try {
+      $changes->request($eid, 7);
+      self::fail('A second revision must be rejected.');
+    }
+    catch (\DomainException) {
+      self::assertCount(8, $history);
+    }
+  }
+
+  /** Completion and abandonment cannot overwrite each other or a webhook. */
+  public function testTierCompletionCannotBeAbandonedAfterApproval(): void {
+    $eid = $this->insertEntitlement(['status' => 'active', 'activated' => self::NOW - 500]);
+    $this->insertApproval($eid);
+    $history = [];
+    $changes = $this->changes($this->operations([$this->remote('P-VIP')], $history));
+    $changes->complete('approval-token', 7, FALSE);
+    self::assertSame('approved', $this->manager->pendingPlanChange($eid)['status']);
+    try {
+      $changes->complete('approval-token', 7, TRUE);
+      self::fail('An approved transition cannot be abandoned.');
+    }
+    catch (\DomainException) {
+      self::assertSame('approved', $this->manager->pendingPlanChange($eid)['status']);
+      self::assertCount(2, $history);
+    }
+  }
+
+  /** An already approved remote revision cannot be blindly abandoned. */
+  public function testAbandonmentChecksRemoteState(): void {
+    $eid = $this->insertEntitlement(['status' => 'active', 'activated' => self::NOW - 500]);
+    $this->insertApproval($eid);
+    $history = [];
+    try {
+      $this->changes($this->operations([$this->remote('P-VIP')], $history))->complete('approval-token', 7, TRUE);
+      self::fail('PayPal already switched the remote plan.');
+    }
+    catch (\DomainException) {
+      self::assertSame('approval_pending', $this->manager->pendingPlanChange($eid)['status']);
+    }
+  }
+
+  /** An outstanding approval cannot run after cancellation has started. */
+  public function testApprovalReturnCannotRaceCancellation(): void {
+    $eid = $this->insertEntitlement(['status' => 'active', 'activated' => self::NOW - 500, 'cancellation_requested' => self::NOW]);
+    $this->insertApproval($eid);
+    $history = [];
+    try {
+      $this->changes($this->operations([], $history))->complete('approval-token', 7, FALSE);
+      self::fail('Cancellation must fence the approval return.');
+    }
+    catch (\DomainException) {
+      self::assertSame([], $history);
+      self::assertSame('approval_pending', $this->manager->pendingPlanChange($eid)['status']);
+    }
+  }
+
+  /** Two independent database lock owners cannot perform competing operations. */
+  public function testCompetingFinancialOperationCannotContactPayPal(): void {
+    $eid = $this->insertEntitlement(['status' => 'active', 'activated' => self::NOW - 500]);
+    $owner = new \Drupal\Core\Lock\DatabaseLockBackend($this->database);
+    $contender = new \Drupal\Core\Lock\DatabaseLockBackend($this->database);
+    self::assertTrue($owner->acquire('commerce_lms_financial:' . $eid, 300.0));
+    $history = [];
+    $operations = $this->operations([], $history);
+    $transitions = new \Drupal\commerce_lms_entitlements\FinancialTransitionLock($contender);
+    $cancellations = new \Drupal\commerce_lms_entitlements\CancellationManager($this->database, $this->manager, $operations, $this->entityTypeManager, $transitions, $this->time);
+    try {
+      foreach ([fn () => $cancellations->cancel($eid, 7, FALSE), fn () => (new PlanChangeManager($this->database, $this->entityTypeManager, $this->time, $this->manager, $operations, $transitions))->request($eid, 7)] as $operation) {
+        try {
+          $operation();
+          self::fail('A competing transition must be rejected.');
+        }
+        catch (\DomainException) {
+          self::assertSame([], $history);
+          self::assertNull($this->manager->load($eid)['cancellation_requested']);
+        }
+      }
+    }
+    finally {
+      $owner->release('commerce_lms_financial:' . $eid);
+    }
+    self::assertSame('released', $transitions->run($eid, static fn () => 'released'));
+  }
+
+  /** An existing installation can safely run the new schema addition twice. */
+  public function testCancellationSchemaUpdatePreservesPurchases(): void {
+    $eid = $this->insertEntitlement();
+    $this->database->schema()->dropField('commerce_lms_entitlement', 'cancellation_requested');
+    commerce_lms_entitlements_update_10021();
+    commerce_lms_entitlements_update_10021();
+    self::assertNull($this->manager->load($eid)['cancellation_requested']);
+    self::assertSame(7, (int) $this->manager->load($eid)['purchaser_uid']);
+  }
+
+  /** Ownership changes during PayPal preflight invalidate the pending request. */
+  public function testTierRequestRechecksOwnershipAfterRemotePreflight(): void {
+    $eid = $this->insertEntitlement(['status' => 'active', 'activated' => self::NOW - 500]);
+    $plan = ['status' => 'ACTIVE', 'product_id' => 'PROD-TEST', 'billing_cycles' => [['tenure_type' => 'REGULAR', 'frequency' => ['interval_unit' => 'MONTH', 'interval_count' => 1]]]];
+    $history = [];
+    $operations = $this->operations([$this->remote('P-BASE'), $plan, function () use ($eid, $plan): Response {
+      $this->manager->update($eid, ['purchaser_uid' => 8]);
+      return new Response(200, [], json_encode($plan, JSON_THROW_ON_ERROR));
+    }], $history);
+    try {
+      $this->changes($operations)->request($eid, 7);
+      self::fail('The former purchaser cannot issue the revision.');
+    }
+    catch (\DomainException) {
+      self::assertNull($this->manager->pendingPlanChange($eid));
+      self::assertCount(6, $history);
+    }
+  }
+
+  /** Neither a reservation nor a POST may be hidden in a caller transaction. */
+  public function testFinancialPostsRejectOuterTransaction(): void {
+    $eid = $this->insertEntitlement(['status' => 'active', 'activated' => self::NOW - 500]);
+    $history = [];
+    $operations = $this->operations([], $history);
+    $transaction = $this->database->startTransaction();
+    foreach ([fn () => $this->changes($operations)->request($eid, 7), fn () => $this->cancellations($operations)->cancel($eid, 7, FALSE)] as $operation) {
+      try {
+        $operation();
+        self::fail('Remote POST must require a separately committed reservation.');
+      }
+      catch (\LogicException) {
+        self::assertSame([], $history);
+      }
+    }
+    $transaction->rollBack();
+  }
+
+  /** Recurring guarantees reserve and revoke before cancellation or refund. */
+  public function testRecurringGuaranteeRevokesBeforeAnyPayPalPost(): void {
+    $eid = $this->insertEntitlement(['status' => 'active', 'activated' => self::NOW - 500, 'initial_capture_id' => 'CAPTURE-1', 'vip_active' => 1]);
+    $this->insertVipMembership($eid);
+    $remote = $this->remote('P-BASE');
+    $remote['status'] = 'CANCELLED';
+    $history = [];
+    $operations = $this->operations([function () use ($eid): Response {
+      self::assertFalse($this->database->inTransaction());
+      self::assertSame('guarantee_refund_pending', $this->manager->load($eid)['status']);
+      self::assertSame(self::NOW, (int) $this->manager->load($eid)['cancellation_requested']);
+      self::assertFalse($this->vipMember);
+      return new Response(204);
+    }, $remote, ['id' => 'REFUND-1', 'status' => 'COMPLETED']], $history);
+    $this->cancellations($operations)->cancel($eid, 7, TRUE);
+    self::assertSame('guarantee_refunded', $this->manager->load($eid)['status']);
+    self::assertCount(6, $history);
+  }
+
+  /** Abandoning a source-plan approval cannot later be changed by its return. */
+  public function testAbandonedApprovalCannotBeCompleted(): void {
+    $eid = $this->insertEntitlement(['status' => 'active', 'activated' => self::NOW - 500]);
+    $this->insertApproval($eid);
+    $history = [];
+    $changes = $this->changes($this->operations([$this->remote('P-BASE')], $history));
+    $changes->complete('approval-token', 7, TRUE);
+    self::assertNull($this->manager->pendingPlanChange($eid));
+    try {
+      $changes->complete('approval-token', 7, FALSE);
+      self::fail('An abandoned approval cannot be completed.');
+    }
+    catch (\DomainException) {
+      self::assertCount(2, $history);
+    }
+  }
+
+  /** Resolved historical rows cannot hide an earlier unresolved reservation. */
+  public function testResolvedRowCannotHidePendingChange(): void {
+    $eid = $this->insertEntitlement(['status' => 'active', 'activated' => self::NOW - 500]);
+    $this->insertApproval($eid);
+    $this->database->insert('commerce_lms_plan_change')->fields([
+      'eid' => $eid, 'from_tier' => 'base', 'to_tier' => 'vip',
+      'from_plan_id' => 'P-BASE', 'target_plan_id' => 'P-VIP',
+      'state_hash' => hash('sha256', 'later-resolved-token'), 'status' => 'failed',
+      'requested' => self::NOW - 100, 'effective' => self::NOW + 1000,
+      'changed' => self::NOW - 100,
+    ])->execute();
+    self::assertSame('approval_pending', $this->manager->pendingPlanChange($eid)['status']);
+    $history = [];
+    $this->expectException(\DomainException::class);
+    $this->changes($this->operations([], $history))->request($eid, 7);
+  }
+
+  private function insertApproval(int $eid): void {
+    $this->database->insert('commerce_lms_plan_change')->fields([
+      'eid' => $eid, 'from_tier' => 'base', 'to_tier' => 'vip',
+      'from_plan_id' => 'P-BASE', 'target_plan_id' => 'P-VIP',
+      'state_hash' => hash('sha256', 'approval-token'), 'status' => 'approval_pending',
+      'requested' => self::NOW - 200, 'effective' => self::NOW + 1000,
+      'changed' => self::NOW - 200,
+    ])->execute();
+  }
+
+  /** Builds a real adapter with recorded, deterministic HTTP exchanges. */
+  private function operations(array $bodies, array &$history): PayPalSubscriptionOperations {
+    $responses = [];
+    foreach ($bodies as $body) {
+      $responses[] = new Response(200, [], '{"access_token":"test-token"}');
+      $responses[] = is_array($body) ? new Response(200, [], json_encode($body, JSON_THROW_ON_ERROR)) : $body;
+    }
+    $stack = HandlerStack::create(new MockHandler($responses));
+    $stack->push(\GuzzleHttp\Middleware::history($history));
+    return new PayPalSubscriptionOperations(new Client(['handler' => $stack]));
+  }
+
+  private function changes(PayPalSubscriptionOperations $operations): PlanChangeManager {
+    return new PlanChangeManager($this->database, $this->entityTypeManager, $this->time, $this->manager, $operations, new \Drupal\commerce_lms_entitlements\FinancialTransitionLock($this->container->get('lock')));
+  }
+
+  private function cancellations(PayPalSubscriptionOperations $operations): \Drupal\commerce_lms_entitlements\CancellationManager {
+    return new \Drupal\commerce_lms_entitlements\CancellationManager($this->database, $this->manager, $operations, $this->entityTypeManager, new \Drupal\commerce_lms_entitlements\FinancialTransitionLock($this->container->get('lock')), $this->time);
   }
 
   private function insertEntitlement(array $overrides = []): int {

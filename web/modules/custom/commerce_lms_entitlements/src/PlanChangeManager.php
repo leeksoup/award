@@ -12,13 +12,23 @@ use Drupal\Core\Url;
 /** Coordinates PayPal revision approval without changing access prematurely. */
 final class PlanChangeManager {
 
-  public function __construct(private Connection $database, private EntityTypeManagerInterface $entityTypeManager, private TimeInterface $time, private EntitlementManager $entitlements, private PayPalSubscriptionOperations $operations) {}
+  public function __construct(private Connection $database, private EntityTypeManagerInterface $entityTypeManager, private TimeInterface $time, private EntitlementManager $entitlements, private PayPalSubscriptionOperations $operations, private FinancialTransitionLock $transitions) {}
 
   /** Starts a base/VIP revision and returns the PayPal approval URL. */
   public function request(int $eid, int $purchaser_uid): string {
+    if ($this->database->inTransaction()) {
+      throw new \LogicException('Financial operations require a committed reservation before contacting PayPal.');
+    }
+    return $this->transitions->run($eid, fn (): string => $this->requestLocked($eid, $purchaser_uid));
+  }
+
+  private function requestLocked(int $eid, int $purchaser_uid): string {
     $entitlement = $this->entitlements->load($eid);
     if (!$entitlement || (int) $entitlement['purchaser_uid'] !== $purchaser_uid) {
       throw new \DomainException('You do not own this subscription.');
+    }
+    if (!empty($entitlement['guarantee_requested']) || !empty($entitlement['cancellation_requested'])) {
+      throw new \DomainException('Cancellation or refund recovery must be resolved before changing tiers.');
     }
     if ($entitlement['purchase_type'] !== 'recurring' || $entitlement['status'] !== 'active' || empty($entitlement['paypal_subscription_id'])) {
       throw new \DomainException('Only an active recurring subscription can change VIP tier.');
@@ -91,6 +101,21 @@ final class PlanChangeManager {
     }
     $token = bin2hex(random_bytes(32));
     $now = $this->time->getRequestTime();
+    // Reconciliation locks the same row. Recheck after preflight GET requests.
+    $transaction = $this->database->startTransaction();
+    $current = $this->database->select('commerce_lms_entitlement', 'e')->fields('e')->condition('eid', $eid)->forUpdate()->execute()->fetchAssoc();
+    if (!$current || (int) $current['purchaser_uid'] !== $purchaser_uid
+      || $current['status'] !== 'active' || !empty($current['guarantee_requested'])
+      || !empty($current['cancellation_requested'])
+      || (int) $current['vip_active'] !== (int) $entitlement['vip_active']
+      || $this->entitlements->pendingPlanChange($eid)) {
+      throw new \DomainException('The subscription changed while preparing this request. Please reload.');
+    }
+    foreach (['offer_id', 'order_id', 'paypal_subscription_id', 'paypal_plan_id', 'purchase_type', 'subscription_campaign_id'] as $field) {
+      if ($current[$field] !== $entitlement[$field]) {
+        throw new \DomainException('The subscription changed while preparing this request. Please reload.');
+      }
+    }
     $id = $this->database->insert('commerce_lms_plan_change')->fields([
       'eid' => $eid,
       'from_tier' => !empty($entitlement['vip_active']) ? 'vip' : 'base',
@@ -103,13 +128,16 @@ final class PlanChangeManager {
       'effective' => $effective,
       'changed' => $now,
     ])->execute();
+    unset($transaction);
     try {
       $return = Url::fromRoute('commerce_lms_entitlements.plan_change_return', ['token' => $token], ['absolute' => TRUE])->toString();
       $cancel = Url::fromRoute('commerce_lms_entitlements.plan_change_cancel', ['token' => $token], ['absolute' => TRUE])->toString();
       return $this->operations->revise($gateway, $entitlement['paypal_subscription_id'], $target_plan, $return, $cancel, 'commerce-lms-tier-' . $id);
     }
     catch (\Throwable $e) {
-      $this->mark((int) $id, 'failed', $e->getMessage());
+      // A timeout can follow a successful remote revision. Retain the
+      // unresolved reservation until authoritative recovery, blocking retries.
+      $this->mark((int) $id, 'approval_pending', 'PayPal revision requires staff verification.');
       throw $e;
     }
   }
@@ -117,14 +145,36 @@ final class PlanChangeManager {
   /** Verifies a PayPal return and records approval; billing activates later. */
   public function complete(string $token, int $purchaser_uid, bool $cancelled): array {
     $change = $this->loadByToken($token);
+    if (!$change) {
+      throw new \DomainException('This tier-change link is invalid.');
+    }
+    return $this->transitions->run((int) $change['eid'], fn (): array => $this->completeLocked($token, $purchaser_uid, $cancelled));
+  }
+
+  private function completeLocked(string $token, int $purchaser_uid, bool $cancelled): array {
+    $transaction = $this->database->startTransaction();
+    $change = $this->loadByToken($token);
     if (!$change || $change['status'] !== 'approval_pending') {
       throw new \DomainException('This tier-change link is invalid or has already been used.');
     }
-    $entitlement = $this->entitlements->load((int) $change['eid']);
+    $entitlement = $this->database->select('commerce_lms_entitlement', 'e')->fields('e')->condition('eid', (int) $change['eid'])->forUpdate()->execute()->fetchAssoc();
+    // Reload after acquiring the row lock: a webhook may have resolved it.
+    $change = $this->loadByToken($token, TRUE);
+    if (!$change || $change['status'] !== 'approval_pending') {
+      throw new \DomainException('This tier change has already been resolved.');
+    }
     if (!$entitlement || (int) $entitlement['purchaser_uid'] !== $purchaser_uid) {
       throw new \DomainException('You do not own this subscription.');
     }
+    if ($entitlement['status'] !== 'active' || !empty($entitlement['guarantee_requested']) || !empty($entitlement['cancellation_requested'])) {
+      throw new \DomainException('This subscription can no longer change tiers.');
+    }
     if ($cancelled) {
+      [, $remote] = $this->gatewayAndRemote($entitlement);
+      if (($remote['plan_id'] ?? '') !== $change['from_plan_id']) {
+        throw new \DomainException('PayPal may already have approved this change. Please contact support before abandoning it.');
+      }
+      $this->entitlements->validateRemoteSubscription($entitlement, $remote);
       $this->mark((int) $change['id'], 'abandoned');
       return $change;
     }
@@ -154,8 +204,12 @@ final class PlanChangeManager {
     return [$gateway, $this->operations->fetchSubscription($gateway, $entitlement['paypal_subscription_id'])];
   }
 
-  private function loadByToken(string $token): ?array {
-    $row = $this->database->select('commerce_lms_plan_change', 'p')->fields('p')->condition('state_hash', hash('sha256', $token))->execute()->fetchAssoc();
+  private function loadByToken(string $token, bool $for_update = FALSE): ?array {
+    $query = $this->database->select('commerce_lms_plan_change', 'p')->fields('p')->condition('state_hash', hash('sha256', $token));
+    if ($for_update) {
+      $query->forUpdate();
+    }
+    $row = $query->execute()->fetchAssoc();
     return $row ?: NULL;
   }
 

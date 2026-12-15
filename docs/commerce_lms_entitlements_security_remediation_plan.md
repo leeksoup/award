@@ -550,6 +550,12 @@ aligned with the existing runtime schema. No production schema changed.
 Actual native-route/API checks, production service-container deployment, and
 MariaDB concurrency checks remain to be validated on the site's staging copy.
 
+Revalidation (2026-12-14): item 8's entity mutation and booking transaction
+suites were rerun with the financial-transition regressions on Drupal 10.6.23
+and the locked Recurring Events 3.0.0 source. The native-route/API and staging
+MariaDB checks above remain pending; local mocked-storage tests do not establish
+that those site-specific checks have passed.
+
 ### 9. Serialize financial state transitions
 
 Add locks or equivalent uniqueness/state-transition protection around:
@@ -562,6 +568,48 @@ Add locks or equivalent uniqueness/state-transition protection around:
 Repeated submissions and concurrent requests must not produce two refunds, two
 PayPal revisions, or contradictory local states. Re-check entitlement ownership
 and current state after acquiring the lock.
+
+Implementation status (2026-12-14): purchaser cancellation, guarantee refunds,
+and tier request/completion/abandonment now share a per-entitlement Drupal lock.
+Ownership and state are checked after locking; tier preflight also rechecks the
+entitlement under a database row lock immediately before creating its pending
+reservation. Completion and abandonment take the same row lock as subscription
+reconciliation and reload the transition with a locking read, preventing a
+webhook from being overwritten by a stale return/cancel request.
+
+Cancellation intent uses the new nullable `cancellation_requested` timestamp
+(update **10021**). Guarantee intent uses `guarantee_requested` and
+`guarantee_refund_pending`. Both are committed before remote side effects;
+financial POST operations reject callers with an existing database transaction.
+Duplicate requests are rejected even after a timeout or process failure. A
+revision failure retains `approval_pending` with a generic recovery note;
+resolved historical rows cannot hide an earlier unresolved change.
+
+Refunds send a stable capture-derived `PayPal-Request-Id`, and only a COMPLETED
+refund becomes `guarantee_refunded`. Pending/uncertain refunds require staff
+verification. PayPal's idempotency retention is finite; this is additional
+protection, not permission to retry an uncertain refund indefinitely. See
+[PayPal refund API](https://developer.paypal.com/api/payments/v2/captures-refund)
+and [request guidance](https://developer.paypal.com/api/rest/requests/).
+The sandbox MCP was consulted but returned HTTP 404; the official API reference
+was used as the fallback. Drupal MCP `search_code` confirmed the lock interface
+against Drupal 10.6.x.
+
+The adapter bounds every HTTP operation (including authentication) to a
+20-second total timeout and 5-second connection timeout and disables redirects.
+The financial lock lease is 300 seconds. Persistent reservations and database
+state checks also protect against an expired lease. Late ACTIVE responses cannot
+undo a requested cancellation or extend its last verified paid-through boundary.
+Cron retries guarantee access removal without issuing another refund, and
+expires unresolved cancellation access at the saved boundary. Cancellation and
+refund recovery remain deliberate staff operations; uncertain requests are not
+automatically resent.
+
+Validation and deployment: see the production guide's financial-transition
+section. The combined local regression run passed **78 tests / 331 assertions**. Item 8's actual native
+routes/API resources and MariaDB concurrency, plus item 9's real sandbox
+cancellation/refund and competing browser submissions, still need staging
+validation before production approval.
 
 ### 10. Reduce invitation-email abuse
 

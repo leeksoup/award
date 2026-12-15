@@ -64,6 +64,7 @@ function commerce_lms_entitlements_schema(): array {
       'status' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE, 'default' => 'pending'],
       'activated' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => FALSE],
       'access_through' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => FALSE],
+      'cancellation_requested' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => FALSE],
       'guarantee_requested' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => FALSE],
       'created' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
       'changed' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
@@ -469,4 +470,16 @@ function commerce_lms_entitlements_update_10020(): string {
     $config->set('allow_test_transactions', FALSE)->save(TRUE);
   }
   return (string) t('Added disabled ClickBank lifetime-course integration storage.');
+}
+
+/**
+ * Records cancellation intent before contacting PayPal to prevent blind retries.
+ */
+function commerce_lms_entitlements_update_10021(): string {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->fieldExists('commerce_lms_entitlement', 'cancellation_requested')) {
+    $definition = commerce_lms_entitlements_schema();
+    $schema->addField('commerce_lms_entitlement', 'cancellation_requested', $definition['commerce_lms_entitlement']['fields']['cancellation_requested']);
+  }
+  return (string) t('Added durable subscription cancellation intent.');
 }

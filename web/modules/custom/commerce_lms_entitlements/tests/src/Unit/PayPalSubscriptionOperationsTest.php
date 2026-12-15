@@ -96,8 +96,52 @@ final class PayPalSubscriptionOperationsTest extends UnitTestCase {
     };
 
     $this->expectException(\RuntimeException::class);
-    $this->expectExceptionMessage('"field":"/billing_cycles/0"');
+    $this->expectExceptionMessage('"field":' . json_encode('/billing_cycles/0', JSON_THROW_ON_ERROR));
     $operations->createPlan($gateway, ['name' => 'Invalid'], 'cle-request-id');
+  }
+
+  /** Recovery uses the same refund key and bounds all network requests. */
+  public function testRefundRecoveryUsesStableIdempotencyAndTimeouts(): void {
+    $history = [];
+    $responses = [];
+    for ($i = 0; $i < 2; $i++) {
+      $responses[] = new Response(200, [], '{"access_token":"token"}');
+      $responses[] = new Response(201, [], '{"id":"REFUND-1","status":"COMPLETED"}');
+    }
+    $stack = HandlerStack::create(new MockHandler($responses));
+    $stack->push(Middleware::history($history));
+    $operations = new PayPalSubscriptionOperations(new Client(['handler' => $stack]));
+    $gateway = new class {
+      public function getPluginConfiguration(): array {
+        return ['mode' => 'test', 'client_id' => 'client', 'client_secret' => 'secret'];
+      }
+    };
+    self::assertSame('REFUND-1', $operations->refundCapture($gateway, 'CAPTURE-1'));
+    self::assertSame('REFUND-1', $operations->refundCapture($gateway, 'CAPTURE-1'));
+    $key = $history[1]['request']->getHeaderLine('PayPal-Request-Id');
+    self::assertNotEmpty($key);
+    self::assertLessThanOrEqual(38, strlen($key));
+    self::assertSame($key, $history[3]['request']->getHeaderLine('PayPal-Request-Id'));
+    foreach ($history as $exchange) {
+      self::assertSame(20, $exchange['options']['timeout']);
+      self::assertSame(5, $exchange['options']['connect_timeout']);
+      self::assertFalse($exchange['options']['allow_redirects']);
+    }
+  }
+
+  /** A pending or failed refund must remain visible for recovery. */
+  public function testPendingRefundIsNotReportedAsCompleted(): void {
+    $operations = new PayPalSubscriptionOperations(new Client(['handler' => HandlerStack::create(new MockHandler([
+      new Response(200, [], '{"access_token":"token"}'),
+      new Response(201, [], '{"id":"REFUND-1","status":"PENDING"}'),
+    ]))]));
+    $gateway = new class {
+      public function getPluginConfiguration(): array {
+        return ['mode' => 'test', 'client_id' => 'client', 'client_secret' => 'secret'];
+      }
+    };
+    $this->expectException(\RuntimeException::class);
+    $operations->refundCapture($gateway, 'CAPTURE-1');
   }
 
 }

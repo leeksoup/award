@@ -243,7 +243,7 @@ Run these checks on development/staging with test data and the normal
 
 ```bash
 vendor/bin/phpunit -c "$PWD/web/core/phpunit.xml.dist" \
-  --filter 'VipRegistrantPolicyTest|VipBookingPolicyTest|InvitationClaimTest|LifetimePaymentTest|PayPalWebhookTest|SubscriptionReconciliationTest' \
+  --filter 'VipRegistrantPolicyTest|VipBookingPolicyTest|FinancialTransitionLockTest|PayPalSubscriptionOperationsTest|InvitationClaimTest|LifetimePaymentTest|PayPalWebhookTest|SubscriptionReconciliationTest' \
   web/modules/custom/commerce_lms_entitlements/tests/src
 ```
 
@@ -581,3 +581,111 @@ staging database can contain sandbox orders, test entitlements, webhook
 records, users, coupons, and other test state, and loading it would overwrite
 production data. Use configuration import for configuration entities, and
 create or migrate the required content entities deliberately.
+
+
+## Financial transitions: security remediation item 9
+
+Deploy this slice to staging first. Take a database backup, deploy the matching
+module code, and apply the additive schema update before reopening purchaser
+cancellation/tier-change workflows:
+
+```bash
+drush updb -y
+drush cr
+```
+
+Update **10021** adds nullable `cancellation_requested` to the entitlement table.
+It is idempotent and preserves existing purchase IDs and records. Item 8 alone
+still needs only a cache rebuild; deploying this combined state requires the
+update. No offer mappings or permission changes are introduced by item 9.
+
+Use the PHPUnit command in the VIP registration section above with a dedicated
+kernel-test database. The local isolated runtime uses Drupal 10.6.23, PHP 8.4,
+SQLite, and the currently locked contrib source; HTTP responses are mocked.
+The combined run passed **78 tests / 331 assertions**. PHP lint, services YAML
+parsing, `git diff --check`, and root `composer validate --no-check-publish`
+also passed. PHPCS is unavailable in this environment.
+
+The suites cover real database lock-owner contention, ownership rechecks after
+remote preflight, duplicates, uncertain refunds/cancellations/revisions,
+stale reconciliation, completion versus abandonment, and update-hook
+idempotency. They also repeat the VIP entity policy and booking rollback checks.
+They do not demonstrate actual PayPal delivery, native registrant routes,
+active-site API configuration, or simultaneous MariaDB worker behavior.
+
+Before production, complete item 8's learner/native/API checks above and these
+sandbox checks using the purchaser account on disposable test purchases:
+
+1. Open the same cancellation confirmation in two tabs and submit both. Confirm
+   one remote cancellation and a retained paid-through boundary. Repeating the
+   request must not issue another cancellation or start a tier change.
+2. Use separate eligible recurring and lifetime purchases for guarantee tests.
+   Confirm one refund in PayPal, `guarantee_refunded` with its refund ID locally,
+   and immediate removal of memberships/bookings owned by that entitlement.
+   Repeating the submission must not issue another refund. Unrelated manual or
+   separately supported memberships remain intact.
+3. Submit the same tier-change confirmation from two tabs. Confirm one
+   unresolved local change and one PayPal revision. Approve one change; an old
+   cancel return must not abandon it. Cancel a separate unapproved change; its
+   old return must not complete it. Existing access changes only upon the
+   verified paid renewal. The earlier real renewal checks remain outstanding.
+4. On MariaDB staging, exercise overlapping cancellation and tier requests and
+   approval return versus webhook reconciliation. Confirm one consistent
+   entitlement/transition result. Use test requests/workers that actually
+   overlap; sequential clicks alone do not prove concurrency safety.
+5. Test a controlled timeout/failure with mocked HTTP in PHPUnit. Do not break
+   production PayPal credentials to simulate it. Reservations must persist and
+   the next submission must require recovery rather than send another POST.
+
+### Investigating uncertain financial operations
+
+A successful cancellation retains `cancellation_requested` as its permanent
+retry fence. Its normal final status is `cancelled` (or subsequently `expired`).
+An older marker on `active`, `suspended`, or `plan_mismatch` warrants review;
+cron accepts authoritative CANCELLED/EXPIRED responses but cannot extend access
+from ACTIVE while the marker exists. Access expires at the last verified local
+boundary. This conservative behavior also applies when PayPal rejected the
+request: staff must establish the remote outcome before permitting a retry.
+
+This read-only inventory prints IDs and status, without payment credentials or
+customer email addresses:
+
+```bash
+drush php:eval '
+$db = \Drupal::database();
+$q = $db->select("commerce_lms_entitlement", "e")->fields("e", ["eid", "status", "cancellation_requested", "guarantee_requested", "refund_id"]);
+$q->condition($q->orConditionGroup()->isNotNull("cancellation_requested")->condition("status", "guarantee_refund_pending"));
+foreach ($q->execute() as $row) {
+  echo json_encode($row) . PHP_EOL;
+}
+$q = $db->select("commerce_lms_plan_change", "p")->fields("p", ["id", "eid", "status", "requested"])->condition("status", "approval_pending")->isNotNull("error");
+foreach ($q->execute() as $row) {
+  echo "Revision verification required: " . json_encode($row) . PHP_EOL;
+}
+'
+```
+
+For every uncertain operation, compare the original gateway, subscription,
+capture/refund IDs, and PayPal activity before making any local correction.
+A refund ID with remote status PENDING is not a completed refund. If PayPal
+already completed a refund, record that ID and completion locally; do not send
+a second refund. If an explicitly reviewed refund retry is necessary, the
+adapter derives the same request ID from the capture. Respect PayPal's finite
+idempotency retention and verify the original transaction before any retry.
+
+Never clear `guarantee_requested` or delete a pending tier change just to unlock
+the form. An outstanding buyer approval can still matter even while PayPal
+shows the source plan. Staff recovery must hold
+`commerce_lms_entitlements.financial_transition_lock` for that entitlement,
+re-read its state, verify remote activity, and apply a reviewed correction.
+Clear a cancellation marker only after confirming that no cancellation took
+effect and an intentional new attempt is safe. Keep guarantee access revoked
+while refund/cancellation recovery remains pending; cron retries failed local
+removal without automatically sending financial requests. There is no automatic
+refund/revision resend or new staff recovery UI in this slice.
+
+For rollback, retain the additive column and its intent values. Reverting to
+older code removes these protections and permits unsafe retries, so keep
+purchaser financial actions disabled until compatible code is restored. Do not
+restore a database backup blindly after a real remote refund or cancellation;
+reconcile PayPal's completed actions first.
