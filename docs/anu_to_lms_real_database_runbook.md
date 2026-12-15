@@ -522,32 +522,6 @@ No historical revisions are transferred. Keep import/export permissions with
 trusted administrators; the outstanding access concerns are documented in
 `docs/lms_content_sync_security_review.md`.
 
-### Optional: validate a whole-course content transfer
-
-On 2026-12-14, a Test Course YAML import failed in
-`ContentImporter::prepareContentLanguage()` because the generic Group exporter
-emitted an array-valued `base_fields.langcode`. The custom Group base-fields
-processor now uses the scalar-language normalization already used for lessons
-and activities. Deploy the updated `lms_content_sync` on both sites, run
-`drush cr`, and re-export the source course. No database update is required.
-The old YAML remains invalid even after deploying the fix on the destination.
-
-Enable **Group → LMS course** in Single Content Sync settings, in addition to
-the lesson/activity bundles. Group relationships are not needed for the course
-lesson list. Back up the destination before importing at `/admin/content/import`.
-The course payload includes nested lessons and activities, which may update
-existing UUID matches, and replaces the course's ordered lesson list. Omitting
-assets does not turn it into a reference-only import. Confirm required files
-already exist if assets are omitted.
-
-Inspect a fresh export for scalar language codes on the course, lessons, and
-activities. After import, compare course settings, lesson/activity order,
-per-reference data, media links, and playback; repeat the import to check UUID
-reuse. Course memberships, enrollment, entitlements, and learner progress are
-outside this workflow. The course fix has not yet passed a live-site round trip.
-Retain a matching pre-import database/files backup for rollback of content and
-asset changes; do not assume a failed batch rolls back earlier imports.
-
 ### Optional: deploy model-response rubric checks and saved-answer review
 
 Back up the target database, deploy `lms_free_text_model` code and run:

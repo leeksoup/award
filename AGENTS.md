@@ -93,10 +93,12 @@ passing test. Use the runbook for staging `drush` validation.
 
 ## Documentation and delivery
 
-- Update the runbook whenever import order, update hooks, audits, rollback, or
-  permissions change.
-- Update `docs/codex_anu_to_lms_context.md` when a slice is validated or a new
-  blocker is discovered.
+- The Anu-to-LMS migration is complete. Do not add ongoing feature work,
+  operational notes, or security work to the `anu_to_lms` runbook or context
+  documents. Only change those historical documents when explicitly requested.
+- Log current work in separate files named for the actual module or topic,
+  using a date in handoff/status filenames. Keep relevant deployment,
+  validation, rollback, and blocker notes with that topic's documentation.
 - Keep commands copyable and distinguish repository checks from staging-only
   checks.
 - Commit completed changes on the current branch with a focused message.
