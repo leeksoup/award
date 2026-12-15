@@ -6,6 +6,7 @@ namespace Drupal\lms_content_sync\Plugin\SingleContentSyncFieldProcessor;
 
 use Drupal\Core\Entity\FieldableEntityInterface;
 use Drupal\Core\Field\FieldItemListInterface;
+use Drupal\lms\Entity\Bundle\CourseInterface;
 use Drupal\single_content_sync\Plugin\SingleContentSyncFieldProcessor\EntityReference;
 
 /**
@@ -26,6 +27,9 @@ final class LmsReference extends EntityReference {
     $target_type = $field->getFieldDefinition()->getSetting('target_type');
     $storage = $this->entityTypeManager->getStorage($target_type);
     $values = [];
+    $references_only = $field->getEntity() instanceof CourseInterface
+      && $field->getName() === CourseInterface::LESSONS
+      && $target_type === 'lms_lesson';
 
     // Load each item in field order and keep its lesson- or course-specific data.
     foreach ($field->getValue() as $delta => $item) {
@@ -48,7 +52,13 @@ final class LmsReference extends EntityReference {
         $field->getEntity()->language()->getId(),
       );
       $values[] = [
-        'entity' => $this->exporter->doExportToArray($referenced_entity),
+        // Course lessons must already exist on the destination. Do not visit
+        // their content or collect their assets while exporting the course.
+        'entity' => $references_only ? [
+          'uuid' => $referenced_entity->uuid(),
+          'entity_type' => $referenced_entity->getEntityTypeId(),
+          'bundle' => $referenced_entity->bundle(),
+        ] : $this->exporter->doExportToArray($referenced_entity),
         'data' => $item['data'] ?? [],
       ];
     }
