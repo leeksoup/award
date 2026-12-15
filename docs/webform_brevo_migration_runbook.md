@@ -1,5 +1,8 @@
 # Move the custom Brevo handler out of Webform
 
+The separate [SDK upgrade plan](webform_brevo_sdk_upgrade_plan.md) tracks the
+planned SDK 1.x to 6.x migration. It has not been implemented.
+
 ## Webform 6.3.2 compatibility repair
 
 Webform 6.3.2 adds a `void` return type to Remote Post's configuration validator.
@@ -23,6 +26,10 @@ Webform 6.3.2 source and the supplied 6.3.1 reference source, using Drupal
 cover class loading, settings validation without the custom-options element,
 invalid list IDs, external-key preservation, and contact delivery. These are
 repository checks, not confirmation of deployment on the affected site.
+
+On 2026-12-14 the site owner reported the compatibility repair's staging test
+succeeded. The installed SDK remains 1.0.2; this does not validate the proposed
+SDK 6.x migration.
 
 ## Deployment
 

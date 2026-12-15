@@ -23,6 +23,10 @@ and never includes the API key or contact request body.
 See [deployment and validation](../../../../docs/webform_brevo_migration_runbook.md)
 before enabling the module or removing the previous custom plugin file.
 
+The [SDK upgrade plan](../../../../docs/webform_brevo_sdk_upgrade_plan.md)
+records the deferred migration from SDK 1.x to 6.x, implementation scope,
+security priority, tests, and coordinated deployment/rollback requirements.
+
 ## Externally managed credentials
 
 Use a Drupal configuration override for
