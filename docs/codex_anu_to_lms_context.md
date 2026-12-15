@@ -1,5 +1,23 @@
 # Codex context: Anu LMS to Drupal LMS migration
 
+## Course content-sync language fix (2026-12-14)
+
+The operator's Test Course YAML import failed in Single Content Sync's
+`prepareContentLanguage()` with an array-valued language code. Lessons and
+activities already had a custom scalar-language exporter, but Group courses
+still used the generic exporter. A new Group base-fields processor now reuses
+`LmsBaseFieldsProcessor` to export scalar `base_fields.langcode`. This applies
+to all Group bundles because processor selection is by entity type. No contrib
+files or database schema are changed. Deploy on both sites, run `drush cr`,
+and re-export the source course; old YAML is not repaired by deployment.
+
+Whole-course import/reimport and playback validation remain pending on the
+receiving site. The earlier confirmed lesson test is not evidence of a course
+round trip. See the runbook's whole-course content-transfer section. The
+operator also resolved bulk asset-import directory ownership issues and
+reported successful-looking spot checks; exhaustive asset verification and the
+origin of a possibly stale trusted-file-host warning were not established.
+
 ## Current entitlement security slice
 
 On 2026-11-18 the site owner confirmed the Webform-recorded IP matches their
