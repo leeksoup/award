@@ -25,6 +25,9 @@ final class CancellationManager {
         || ($entitlement['source'] ?? 'commerce_paypal') !== 'commerce_paypal') {
         throw new \DomainException('You do not own this subscription.');
       }
+      if ($entitlement['purchase_type'] === 'recurring' && $entitlement['status'] === 'cancelled' && !$guarantee) {
+        throw new SubscriptionAlreadyCancelledException('This subscription is already cancelled.');
+      }
       if (!empty($entitlement['guarantee_requested']) || !empty($entitlement['refund_id'])
         || !in_array($entitlement['status'], ['active', 'suspended', 'cancelled'], TRUE)) {
         throw new \DomainException('This cancellation or refund has already been requested or is unavailable.');

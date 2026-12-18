@@ -6,6 +6,7 @@ namespace Drupal\commerce_lms_entitlements\Form;
 
 use Drupal\commerce_lms_entitlements\CancellationManager;
 use Drupal\commerce_lms_entitlements\EntitlementManager;
+use Drupal\commerce_lms_entitlements\SubscriptionAlreadyCancelledException;
 use Drupal\Core\Form\ConfirmFormBase;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Url;
@@ -23,7 +24,11 @@ final class CancelEntitlementForm extends ConfirmFormBase {
   }
 
   public function getFormId(): string { return 'commerce_lms_entitlements_cancel'; }
-  public function getQuestion(): string { return (string) $this->t('Cancel this course subscription?'); }
+  public function getQuestion(): string {
+    return $this->refundOnly()
+      ? (string) $this->t('Request a guarantee refund?')
+      : (string) $this->t('Cancel this course subscription?');
+  }
   public function getCancelUrl(): Url { return Url::fromRoute('commerce_lms_entitlements.my_subscriptions'); }
 
   public function buildForm(array $form, FormStateInterface $form_state, $eid = NULL): array {
@@ -38,8 +43,9 @@ final class CancelEntitlementForm extends ConfirmFormBase {
     $form['eid'] = ['#type' => 'value', '#value' => (int) $eid];
     if ($this->manager->isGuaranteeEligible($this->entitlement)) {
       $form['guarantee'] = ['#type' => 'checkbox', '#title' => $this->t('Use the 40-day guarantee and request an immediate refund'), '#description' => $this->t('Access is removed immediately. Failed refunds remain visible to staff for recovery.')];
+      $form['guarantee']['#required'] = $this->refundOnly();
     }
-    elseif ($this->entitlement['purchase_type'] === 'lifetime') {
+    elseif ($this->refundOnly()) {
       throw new AccessDeniedHttpException();
     }
     return parent::buildForm($form, $form_state);
@@ -53,11 +59,19 @@ final class CancelEntitlementForm extends ConfirmFormBase {
         ? $this->t('Your guarantee refund has been completed.')
         : $this->t('Your subscription has been cancelled.'));
     }
+    catch (SubscriptionAlreadyCancelledException) {
+      $this->messenger()->addStatus($this->t('This subscription is already cancelled. No further cancellation was sent.'));
+    }
     catch (\Throwable $e) {
       $this->messenger()->addError($this->t('Your request could not be confirmed. Please contact support before trying again.'));
       $this->getLogger('commerce_lms_entitlements')->error('Cancellation for entitlement @eid failed: @message', ['@eid' => $eid, '@message' => $e->getMessage()]);
     }
     $form_state->setRedirectUrl($this->getCancelUrl());
+  }
+
+  /** Refund-only pages must require explicit consent to remove paid access. */
+  private function refundOnly(): bool {
+    return $this->entitlement && ($this->entitlement['purchase_type'] === 'lifetime' || $this->entitlement['status'] === 'cancelled');
   }
 
 }

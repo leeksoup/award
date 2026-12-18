@@ -243,7 +243,7 @@ Run these checks on development/staging with test data and the normal
 
 ```bash
 vendor/bin/phpunit -c "$PWD/web/core/phpunit.xml.dist" \
-  --filter 'VipRegistrantPolicyTest|VipBookingPolicyTest|FinancialTransitionLockTest|PayPalSubscriptionOperationsTest|InvitationClaimTest|LifetimePaymentTest|PayPalWebhookTest|SubscriptionReconciliationTest' \
+  --filter 'EntitlementControllerCacheTest|VipRegistrantPolicyTest|VipBookingPolicyTest|FinancialTransitionLockTest|PayPalSubscriptionOperationsTest|InvitationClaimTest|LifetimePaymentTest|PayPalWebhookTest|SubscriptionReconciliationTest' \
   web/modules/custom/commerce_lms_entitlements/tests/src
 ```
 

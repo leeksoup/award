@@ -33,20 +33,11 @@ final class EntitlementControllerCacheTest extends KernelTestBase {
 
     /** @var \Drupal\Core\Database\Connection $database */
     $database = $this->container->get('database');
-    $database->schema()->createTable('commerce_lms_entitlement', [
-      'fields' => [
-        'eid' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
-        'purchaser_uid' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
-        'offer_id' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
-        'purchase_type' => ['type' => 'varchar', 'length' => 16, 'not null' => TRUE],
-        'status' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE],
-        'learner_uid' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
-        'access_through' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => FALSE],
-        'created' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
-        'changed' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
-      ],
-      'primary key' => ['eid'],
-    ]);
+    require_once dirname(__DIR__, 3) . '/commerce_lms_entitlements.install';
+    $schema = commerce_lms_entitlements_schema();
+    foreach (['commerce_lms_entitlement', 'commerce_lms_plan_change'] as $table) {
+      $database->schema()->createTable($table, $schema[$table]);
+    }
     $this->controller = EntitlementController::create($this->container);
   }
 
@@ -94,6 +85,62 @@ final class EntitlementControllerCacheTest extends KernelTestBase {
     $build = $controller->admin();
     self::assertSame('Formatted paid-through date', $build['table']['#rows'][0][6]);
     self::assertSame(0, $build['#cache']['max-age']);
+  }
+
+  /**
+   * Purchaser actions reflect financial state without offering repeat changes.
+   *
+   * @dataProvider purchaserActionProvider
+   */
+  public function testPurchaserActionsMatchState(array $values, array $expected): void {
+    $now = 1_700_000_000;
+    $time = $this->createMock(\Drupal\Component\Datetime\TimeInterface::class);
+    $time->method('getRequestTime')->willReturn($now);
+    $this->container->set('datetime.time', $time);
+    $account = $this->createMock(\Drupal\Core\Session\AccountProxyInterface::class);
+    $account->method('id')->willReturn(7);
+    $this->container->set('current_user', $account);
+    $formatter = $this->createMock(DateFormatterInterface::class);
+    $formatter->method('format')->willReturn('Paid-through date');
+    $this->container->set('date.formatter', $formatter);
+    $storage = $this->createMock(\Drupal\Core\Entity\EntityStorageInterface::class);
+    $storage->method('load')->willReturn(new \Drupal\commerce_lms_entitlements\Entity\LmsOffer(['id' => 'monthly', 'vip_enabled' => TRUE], 'commerce_lms_offer'));
+    $entity_types = $this->createMock(\Drupal\Core\Entity\EntityTypeManagerInterface::class);
+    $entity_types->method('getStorage')->with('commerce_lms_offer')->willReturn($storage);
+    $this->container->set('entity_type.manager', $entity_types);
+    $this->container->get('database')->insert('commerce_lms_entitlement')->fields($values + [
+      'purchaser_uid' => 7, 'offer_id' => 'monthly', 'purchase_type' => 'recurring',
+      'status' => 'active', 'learner_uid' => 8, 'activated' => $now - 86400,
+      'initial_capture_id' => 'CAPTURE-1', 'access_through' => $now + 3600,
+      'created' => $now - 86400, 'changed' => $now,
+    ])->execute();
+    $build = EntitlementController::create($this->container)->mine();
+    $actual = [];
+    foreach ($build['table']['#rows'][0][7]['data'] as $key => $operation) {
+      if (!str_starts_with($key, '#')) {
+        $actual[$key] = (string) ($operation['#title'] ?? $operation['#markup']);
+      }
+    }
+    self::assertSame($expected, $actual);
+    self::assertSame(0, $build['#cache']['max-age']);
+  }
+
+  public static function purchaserActionProvider(): array {
+    return [
+      'active recurring' => [[], ['tier' => 'Add VIP', 'cancel' => 'Cancel subscription']],
+      'suspended recurring' => [['status' => 'suspended'], ['cancel' => 'Cancel subscription']],
+      'cancelled within guarantee' => [['status' => 'cancelled'], ['refund' => 'Request guarantee refund']],
+      'cancelled outside guarantee' => [['status' => 'cancelled', 'activated' => 1_696_457_600], []],
+      'cancelled without refundable capture' => [['status' => 'cancelled', 'initial_capture_id' => NULL], []],
+      'eligible lifetime' => [['purchase_type' => 'lifetime'], ['refund' => 'Request guarantee refund']],
+      'lifetime outside guarantee' => [['purchase_type' => 'lifetime', 'activated' => 1_696_457_600], []],
+      'uncertain cancellation' => [['cancellation_requested' => 1_700_000_000], ['pending' => 'Cancellation awaiting verification']],
+      'guarantee reserved' => [['guarantee_requested' => 1_700_000_000], []],
+      'refund pending' => [['status' => 'guarantee_refund_pending', 'guarantee_requested' => 1_700_000_000], []],
+      'refund completed' => [['status' => 'guarantee_refunded', 'refund_id' => 'REFUND-1'], []],
+      'expired recurring' => [['status' => 'expired'], []],
+      'ClickBank purchase' => [['purchase_type' => 'lifetime', 'source' => 'clickbank'], []],
+    ];
   }
 
 }

@@ -14,6 +14,14 @@
   generic unexpected-error page. No successful financial submission has been
   reported for this test round.
 
+Subsequent staging report after the title repair: the first ordinary
+cancellation changed entitlement 23 to `cancelled` and retained its displayed
+paid-through date. The purchaser page still offered **Cancel subscription**;
+the second submission produced the generic support error. These observations
+establish the local cancelled state and repeat rejection. Remote PayPal status,
+absence of a refund, and learner access through the saved boundary still need
+explicit confirmation.
+
 These checks do not establish native-create/API protection, staff exceptions,
 or simultaneous MariaDB request behavior. The remaining item 8/9 checklist is
 in `commerce_lms_entitlements_production_setup.md`.
@@ -62,3 +70,43 @@ unverified on staging until the site owner reports the result.
 Rollback consists of reverting the repair and rebuilding caches; this restores
 the confirmation-page failure and does not undo any PayPal action. Preserve
 item 9's existing database markers and locking protections.
+
+## Follow-up: purchaser actions and duplicate feedback
+
+The purchaser page now offers cancellation only for active/suspended recurring
+PayPal purchases without a cancellation/refund reservation. Confirmed cancelled
+purchases no longer offer another cancellation. Eligible cancelled or lifetime
+purchases with a recorded refundable capture instead show **Request guarantee
+refund**. The original 40-calendar-day UTC eligibility rule is shared between
+the page and financial manager; its duration and eligibility conditions have
+not changed. Refund-only confirmation pages require the purchaser to explicitly
+select the guarantee checkbox.
+
+An unresolved cancellation suppresses new financial actions and shows
+**Cancellation awaiting verification**. A confirmed repeat ordinary
+cancellation is identified separately from uncertain/provider failures; stale
+form submissions show **This subscription is already cancelled. No further
+cancellation was sent.** Only that confirmed repeat receives benign feedback.
+Ownership checks remain ahead of this result, and uncertain operations retain
+the existing support/recovery error.
+
+Regression coverage includes purchaser actions for cancelled, expired, pending
+refund/cancellation, active/suspended, lifetime, and ClickBank purchases; the
+personalized output remains uncacheable. A stale-form submission test verifies
+the benign message, zero HTTP calls, no refund request, and preservation of the
+paid-through boundary. Confirmation coverage includes a cancelled recurring
+purchase that remains eligible for the guarantee.
+
+Deploy this follow-up and run `drush cr`; no schema/configuration update is
+required. Refresh `/my-lms-subscriptions`: entitlement 23 must no longer show
+**Cancel subscription**, but may show **Request guarantee refund** if eligible.
+Opening that refund confirmation does not itself send a financial request.
+Selecting the guarantee and confirming is a separate test that removes access.
+
+Local validation for this follow-up: **99 tests / 395 assertions** passed in
+the isolated Drupal 10.6.23 SQLite runtime, including
+`EntitlementControllerCacheTest` as well as the earlier item 8/9 selection.
+Changed PHP files passed lint, root Composer validation passed, and
+`git diff --check` passed. PHPCS remains unavailable. Repeat the staging display
+and stale-form checks after deployment; no remote PayPal result is inferred
+from these local tests.

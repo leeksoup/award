@@ -800,14 +800,7 @@ final class EntitlementManager {
 
   /** Returns TRUE while an entitlement is inside its 40 calendar-day guarantee. */
   public function isGuaranteeEligible(array $entitlement): bool {
-    if (($entitlement['source'] ?? 'commerce_paypal') !== 'commerce_paypal' || empty($entitlement['activated'])
-      || !empty($entitlement['guarantee_requested']) || !empty($entitlement['refund_id'])
-      || !in_array($entitlement['status'], ['active', 'suspended', 'cancelled'], TRUE)) {
-      return FALSE;
-    }
-    $activated = (new \DateTimeImmutable('@' . $entitlement['activated']))->setTimezone(new \DateTimeZone('UTC'));
-    $now = (new \DateTimeImmutable('@' . $this->time->getRequestTime()))->setTimezone(new \DateTimeZone('UTC'));
-    return $now < $activated->modify('+40 days');
+    return GuaranteePolicy::isEligible($entitlement, $this->time->getRequestTime());
   }
 
   /** Creates a 30-day invitation; only a hash of the token is persisted. */

@@ -176,9 +176,9 @@ final class SubscriptionReconciliationTest extends KernelTestBase {
    *
    * @dataProvider cancellationFormProvider
    */
-  public function testCancellationConfirmationRenders(string $purchase_type, bool $eligible): void {
+  public function testCancellationConfirmationRenders(string $purchase_type, bool $eligible, string $status = 'active'): void {
     $eid = $this->insertEntitlement([
-      'status' => 'active',
+      'status' => $status,
       'purchase_type' => $purchase_type,
       'activated' => self::NOW - ($eligible ? 86400 : 41 * 86400),
     ]);
@@ -189,11 +189,15 @@ final class SubscriptionReconciliationTest extends KernelTestBase {
     $form = new CancelEntitlementForm($this->manager, $this->cancellations($this->operations([], $history)));
     $build = $form->buildForm([], new FormState(), $eid);
 
-    self::assertSame('Cancel this course subscription?', $build['#title']);
+    $refund_only = $purchase_type === 'lifetime' || $status === 'cancelled';
+    self::assertSame($refund_only ? 'Request a guarantee refund?' : 'Cancel this course subscription?', $build['#title']);
+    if ($eligible) {
+      self::assertSame($refund_only, $build['guarantee']['#required']);
+    }
     self::assertSame($eid, $build['eid']['#value']);
     self::assertSame($eligible, isset($build['guarantee']));
     self::assertSame('submit', $build['actions']['submit']['#type']);
-    self::assertSame('active', $this->manager->load($eid)['status']);
+    self::assertSame($status, $this->manager->load($eid)['status']);
     self::assertSame([], $history);
   }
 
@@ -202,7 +206,32 @@ final class SubscriptionReconciliationTest extends KernelTestBase {
       'recurring with guarantee' => ['recurring', TRUE],
       'recurring outside guarantee' => ['recurring', FALSE],
       'lifetime with guarantee' => ['lifetime', TRUE],
+      'cancelled recurring with guarantee' => ['recurring', TRUE, 'cancelled'],
     ];
+  }
+
+  /** A stale cancellation form gives benign feedback and sends no second POST. */
+  public function testDuplicateCancellationFormReportsAlreadyCancelled(): void {
+    $eid = $this->insertEntitlement(['status' => 'active', 'activated' => self::NOW - 500, 'access_through' => self::NOW + 100]);
+    $request = Request::create('/my-lms-subscriptions/' . $eid . '/cancel');
+    $request->setSession(new Session(new MockArraySessionStorage()));
+    $this->container->get('request_stack')->push($request);
+    $history = [];
+    $form = new CancelEntitlementForm($this->manager, $this->cancellations($this->operations([], $history)));
+    $state = new FormState();
+    $build = $form->buildForm([], $state, $eid);
+    $this->manager->update($eid, ['status' => 'cancelled', 'cancellation_requested' => self::NOW]);
+    $messenger = $this->createMock(\Drupal\Core\Messenger\MessengerInterface::class);
+    $messenger->expects(self::once())->method('addStatus')->with(self::callback(static fn ($message): bool => (string) $message === 'This subscription is already cancelled. No further cancellation was sent.'));
+    $messenger->expects(self::never())->method('addError');
+    $form->setMessenger($messenger);
+    $state->setValues(['eid' => $eid, 'guarantee' => FALSE]);
+    $form->submitForm($build, $state);
+    self::assertSame([], $history);
+    self::assertSame('cancelled', $this->manager->load($eid)['status']);
+    self::assertSame(self::NOW + 100, (int) $this->manager->load($eid)['access_through']);
+    self::assertNull($this->manager->load($eid)['guarantee_requested']);
+    self::assertNull($this->manager->load($eid)['refund_id']);
   }
 
   /** A normal tier-change submission can redirect to PayPal for approval. */
