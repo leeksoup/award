@@ -58,7 +58,33 @@
     "test_refunds_run": false,
     "ins_configured": false,
     "api_read_permissions_verified": false,
-    "deployed_site_inspected": false
+    "deployed_site_inspected": true
+  },
+  "staging_preflight": {
+    "source": "user_supplied_sanitized_report_not_provider_fixture",
+    "report_version": 1,
+    "checks_completed": true,
+    "host_matches_expected": true,
+    "drupal_version": "10.6.23",
+    "php_version": "8.4.29",
+    "required_modules_enabled": true,
+    "checked_tables_present": true,
+    "entitlements_schema_version": 10020,
+    "cancellation_requested_present": false,
+    "clickbank_enabled": false,
+    "allow_test_transactions": false,
+    "vendor_matches_equipcath": false,
+    "sku_is_machine_value": false,
+    "offer_id_is_machine_value": false,
+    "ins_secret_present": false,
+    "orders_api_key_present": false,
+    "staging_test_settings_gate": false,
+    "coverage_policy_class_available": false,
+    "offer_candidates": [
+      {"id": "monthly", "purchase_type": "recurring", "billing_interval": "monthly", "variation_id": 12, "target_count": 3},
+      {"id": "annual", "purchase_type": "recurring", "billing_interval": "annual", "variation_id": 13, "target_count": 3},
+      {"id": "lifetime", "purchase_type": "lifetime", "variation_id": 14, "target_count": 3}
+    ]
   },
   "policy_decisions": {
     "cancellation_and_collection_failure": "retain_verified_paid_coverage_without_extra_grace",

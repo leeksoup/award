@@ -5,8 +5,10 @@
 Step 1 of the [recurring subscription plan](clickbank_recurring_subscription_plan_2026-12-17.md)
 is in progress. Public API research, the fixture intake contract, and an isolated
 coverage evaluator are prepared. The user has confirmed all four access-policy
-decisions. Seller setup and the staging hostname have now been supplied by the
-user. Actual provider evidence is still missing: no test purchase, renewal,
+decisions. Seller setup and a successful staging preflight have now been supplied
+by the user. Staging is at schema `10020`, lacks `cancellation_requested`, and
+does not expose the new coverage-policy class. Actual provider evidence is still
+missing: no test purchase, renewal,
 refund, or INS delivery has run, and annual billing is awaiting ClickBank.
 No provider fixtures have been supplied or captured in this checkout.
 Do not mark step 1 complete or implement recurring access transitions until its
@@ -39,8 +41,10 @@ state. They are also recorded separately from fixtures in the manifest.
   page `https://suchimyjak.com/afdjfa3-fanlknk-54nklfh2-fnmbjnlhan9`.
 - Integration test site: `https://staging.suchimyjak.com`.
 - The user can run Drush commands there and paste sanitized output. The
-  [read-only staging preflight](clickbank_staging_preflight_2026-12-17.md) is
-  prepared; its bootstrapped output is still pending.
+  [read-only staging preflight](clickbank_staging_preflight_2026-12-17.md) completed
+  successfully in user-supplied output: Drupal 10.6.23, PHP 8.4.29, all required
+  modules and checked tables present. Its deployment/settings gaps and next
+  read-only command are recorded there.
 - No test card has been generated. No sale, rebill, or refund tests have run.
   INS/webhook is not configured. API-key/read-permission readiness is not yet
   established. No credentials were supplied or requested in chat.
@@ -224,8 +228,11 @@ limits rather than marking a capture passed.
 Next, using `staging.suchimyjak.com` for the integration work:
 
 1. Establish staging bootstrap, installed code/configuration, and private API
-   read permissions. No staging shell or authenticated seller-account connection
-   is available in this repository environment; do not claim these checks passed.
+   read permissions. Bootstrap has passed in user-supplied output; the reported
+   schema/deployed-class gaps and absent private settings remain unresolved.
+   Inspect pending updates with the preflight guide's read-only command first.
+   No staging shell or authenticated seller-account connection is available to
+   this agent; distinguish user-supplied results from commands executed here.
 2. Generate ClickBank test card data for `equipcath` through Vendor Settings →
    My Site → Testing Your Products. ClickBank documents test-card purchases
    before product approval; draft status alone does not require waiting for
