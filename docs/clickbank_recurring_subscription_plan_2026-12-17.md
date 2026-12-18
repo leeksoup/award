@@ -7,7 +7,10 @@ Date: 2026-12-17. Planning only; no runtime or configuration change.
 Add ClickBank monthly and annual course subscriptions while preserving existing
 PayPal subscriptions and the ClickBank lifetime pilot. Share learner resolution,
 invitations, and membership ownership; keep each provider's billing authority,
-identifiers, refund rules, and customer support separate.
+identifiers, refund rules, and customer support separate. The user has approved
+purchaser-first checkout and post-payment learner assignment for both providers;
+the PayPal session handoff is
+[paypal_purchaser_first_setup_handoff_2026-12-17.md](paypal_purchaser_first_setup_handoff_2026-12-17.md).
 
 This core plan covers paid base subscriptions, one product at quantity one.
 VIP and introductory coupon parity were presented to the user as an optional
@@ -15,14 +18,32 @@ scope question; no answer had arrived when this draft was written. They remain
 undecided, not implicitly approved or rejected. Trials, proration, changing
 cadence, and provider transfers require separate scope decisions.
 
-### Purchaser and learner association
+### Approved purchaser-first setup
 
-The user requires the parent/purchaser's email to be associated with the learner
-for site updates and membership management, including a site invitation for a
-new purchaser. Apply this requirement to the ClickBank lifetime path as well as
-monthly and annual purchases. It is an explicit addition to the original
-learner-only pilot. Whether the purchaser also receives course access is a
-pending user preference; do not infer that right from being the buyer.
+This decision supersedes the original pre-checkout learner-email requirement
+and the earlier purchaser/learner association proposal. Apply it to ClickBank
+lifetime, monthly, and annual purchases, and use the same experience for PayPal.
+
+1. The purchaser completes provider checkout with their own email. No learner
+   email, site account creation, or learner-selection step is required to pay.
+2. Independently verify payment and persist the purchase/subscription and buyer
+   email. Send a site invitation to **Set up your membership**. Provider receipts
+   remain separate from site setup messages.
+3. The purchaser claims a new parent/manager account or signs in to an existing
+   account. Use the intended documented role and confirm its actual permissions
+   and machine name during implementation; do not substitute an administrator role.
+4. In post-payment setup, they explicitly choose **I'm also the learner** to use
+   their own account/email, or enter a different learner email.
+5. Self-learning uses the purchaser account for both roles and grants eligible
+   course access. A different learner receives a separate course invitation, or
+   an existing learner account receives eligible access. Keep the purchaser
+   linked for updates and membership management in either case.
+
+The purchaser receives course access only by selecting themselves as learner.
+There is no automatic fallback from an empty learner selection to the buyer.
+The learner choice belongs in account setup after payment, not in provider
+checkout. Existing purchaser accounts authenticate normally; do not duplicate
+accounts or treat the purchase as a login credential.
 
 Current code already stores `buyer_email` on the ClickBank purchase and links
 that purchase to an entitlement containing `learner_email`. However, it sets
@@ -32,22 +53,31 @@ order, but ClickBank has no Commerce order and does not use that linkage.
 Stored emails therefore do not currently produce a parent account or parent
 membership-management experience.
 
-After independent payment verification, persist the verified purchaser email,
-the pre-checkout learner selection, and their purchase/subscription relationship.
+After payment, record a separate setup state such as **awaiting purchaser claim**,
+**awaiting learner assignment**, or **learner assigned**. Keep billing status
+independent: a successfully paid purchase must not become an unpaid/pending
+payment because setup is unfinished. No course membership is granted until an
+explicit learner assignment exists and access remains eligible. Billing and
+service-period dates follow the purchase, not invitation acceptance; disclose
+this in the setup message. Refund, expiry, and renewal handling continues while
+setup is unfinished, and a late claim cannot restore ineligible access.
+
+Persist the verified purchaser identity and, after setup, the learner selection
+and their purchase/subscription relationship.
 Keep this relationship separate from either person's email so account email
 changes and repeat purchases do not lose the association. Support one purchaser
 buying for multiple learners and retain the specific purchase behind each link.
 The buyer/learner link identifies the purchasing relationship; it does not by
 itself establish guardianship or permission to see learner progress.
 
-Send the purchaser a role-specific site invitation to claim their purchase and
-linked learner, and the new learner a separate invitation to claim course access.
-Existing accounts authenticate normally rather than receive another account.
+Send the purchaser a role-specific site invitation to claim their purchase.
+Only after they choose a different learner should the new learner be invited.
 The purchaser claim verifies control of the verified buyer email and assigns
 purchaser ownership without setting `learner_uid` to the purchaser. The current
 learner claim routine cannot simply be reused unchanged for that purpose.
-When buyer and learner emails are the same, use one account and a combined claim
-that records both roles, without duplicate invitations or memberships.
+The self-learning choice records both roles on one account without a second
+invitation or duplicate memberships. Tokens must identify purchaser or learner
+claim purpose and the exact purchase; one claim cannot exchange the two roles.
 
 Purchaser messages cover the linked learner's course/membership updates and
 purchase status. Learner messages cover access and learning. Specify the exact
@@ -60,8 +90,11 @@ Refund or expiry changes course eligibility while preserving purchase history.
 Add tests for separate parent/learner emails, same-person checkout, existing
 accounts, one parent with multiple learners, repeated events, separate email
 delivery failures/retries, and claim links that cannot exchange the two roles.
-Confirm that the parent sees only their own purchases/linked learners and that
-any parent course access matches the eventual scope decision.
+Confirm that the parent sees only their own purchases/linked learners and gains
+course access only when explicitly assigned as learner. Also test a paid but
+unfinished setup, interrupted setup resumed after login, and refund/expiry
+before either claim. Preserve existing assigned learners and active memberships
+on upgrade; do not force earlier purchases through new setup.
 
 ## Existing PayPal implementation reviewed
 
@@ -88,8 +121,8 @@ Reviewed `commerce_lms_entitlements/README.md`, its `docs/ARCHITECTURE.md` and
 | Concern | Existing PayPal behavior in local code | ClickBank plan |
 | --- | --- | --- |
 | Monthly/annual selection | Offer cadence and environment-specific plan mappings; catalog checks price/currency/frequency | Map approved ClickBank products to cadence, offer, and expected commercial terms; validate independently |
-| Purchase authority | Commerce order plus PayPal subscription; checkout bound to a sealed cart | Initial receipt plus durable learner intent; no fabricated Commerce order or PayPal ID |
-| Activation | Validated remote subscription state; browser approval and webhook recovery share finalization | Verified initial payment and durable subscription identity before invitation or access |
+| Purchase authority | Commerce order plus PayPal subscription; checkout bound to a sealed cart | Verified initial receipt and product mapping; learner chosen later; no fabricated Commerce order or PayPal ID |
+| Activation | Validated remote subscription state; browser approval and webhook recovery share finalization | Verified payment starts purchaser setup; eligible access requires explicit learner assignment |
 | Renewal | Verified webhook triggers remote refresh; cron polls linked subscriptions | Persist each verified payment and reconcile every known nonterminal subscription |
 | Cancellation | Owner-only request; retain last accepted deadline if remote cancellation omits it | Provider-specific customer support path; paid-through access from verified coverage |
 | Failed payment | Current remote status drives local state; suspended/expired states revoke | Separate failed attempt from paid coverage; do not infer a purchased period from retry scheduling |
@@ -128,8 +161,8 @@ ClickBank change, and assess any PayPal policy correction separately with tests.
    sanitized initial sale, renewal, cancellation, reversal, and failed-collection
    examples. Establish how later transactions reference the initial purchase,
    and which supported API/report supplies period boundaries and current state.
-   Do not infer a parent receipt from an undocumented suffix or require a fresh
-   24-hour checkout intent on every renewal.
+   Do not infer a parent receipt from an undocumented suffix. A pre-checkout
+   learner intent is no longer required for new purchases or renewals.
 3. **An active check alone is insufficient.** The documented Orders API supports
    a subscription status check using the initial receipt. Its 403 result can
    also mean missing data or insufficient permissions; it is not sufficient
@@ -167,15 +200,21 @@ pilot's terminal reversal behavior.
 ### 2. Add product mappings and durable subscription storage
 
 Replace the singleton checkout choice with explicit lifetime/monthly/annual
-product mappings and selection. Each mapping records provider, SKU, offer,
-cadence, expected initial/renewal terms, and enablement; persist the selected
-mapping and terms in the checkout intent so a later configuration edit cannot
-silently change a purchased contract.
+product mappings and payment links. Each mapping records provider, SKU, offer,
+cadence, expected initial/renewal terms, and enablement. Remove the mandatory
+learner form before redirection to ClickBank. Retain versioned mapping/term
+history and snapshot the validated purchased terms on the purchase, so edits
+cannot silently change the contract. An optional checkout correlation token
+may identify the product/mapping version, but must not require a learner email.
+The former missing/expired learner-intent review rule is superseded for this
+flow: a verified supported sale starts purchaser setup without a learner intent.
+Missing or ambiguous billing/product evidence still requires review.
 
 Add a canonical ClickBank subscription record and a deduplicated transaction
 ledger linked to it. Store original receipt, verified subsequent payment IDs,
-selected offer/learner, paid periods, state, verification timestamps, and review
-reasons. Key uniqueness with the vendor and appropriate provider identity.
+selected offer, purchaser claim/ownership, optional learner assignment, paid
+periods, billing state, setup state, verification timestamps, and review reasons.
+Key uniqueness with the vendor and appropriate provider identity.
 Associate one entitlement with the subscription rather than creating another
 invitation and entitlement on every renewal.
 
@@ -203,9 +242,11 @@ singleton seller-variable case if observed.
 
 ### 4. Share access operations with explicit provider boundaries
 
-Introduce a narrow verified ClickBank recurring transition path using the
-existing learner and membership services. Generalize private helpers only as
-needed; do not route ClickBank records through PayPal remote validation.
+Introduce purchaser setup and explicit learner assignment shared by ClickBank
+lifetime and recurring transitions. Reuse learner and membership services only
+after assignment; payment handlers and reconciliation must not infer a learner
+or send a learner invitation before that choice. Generalize private helpers
+only as needed; do not route ClickBank records through PayPal remote validation.
 
 Use locks and fresh ledger reads so a delayed sale or stale reconciliation
 cannot override a newer reversal or extend access incorrectly. Ensure expiry
@@ -229,9 +270,10 @@ of API availability, preserve the last verified deadline on outages, and provide
 bounded pagination, retries, and a way to recover older missed transactions.
 
 Expose parent and payment receipts, cadence, verified coverage, cancellation,
-review reason, last successful verification, and queue failures to staff. Distinguish
-checkout enablement from ongoing processing so stopping new sales does not stop
-renewal/reversal recovery for existing customers. Never expose secrets in logs.
+review reason, setup state, last successful verification, and queue failures to
+staff. Distinguish checkout enablement from ongoing processing so stopping new
+sales does not stop renewal/reversal recovery for existing customers. Never
+expose secrets in logs.
 
 ### 6. Test and deploy incrementally
 
@@ -249,7 +291,8 @@ with successful real billing. Optional VIP/coupon scope adds its own test matrix
 Deploy disabled to staging, run updates/config checks, validate both recurring
 products through payment, invitation, actual `view`/`take` access, renewal and
 expiry, then prove cancellation, failure/recovery, reversal, and missed INS
-recovery. Verify affiliate attribution and separate buyer/learner emails. Do not
+recovery. Verify affiliate attribution, purchaser-first setup, self-learning and
+separate buyer/learner emails, and purchases without learner intents. Do not
 enable production until fixtures, account prerequisites, and acceptance pass.
 
 Rollback new checkout by disabling recurring sales while keeping reconciliation
