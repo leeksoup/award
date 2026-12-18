@@ -650,23 +650,138 @@ final class SubscriptionReconciliationTest extends KernelTestBase {
     $transaction->rollBack();
   }
 
-  /** Recurring guarantees reserve and revoke before cancellation or refund. */
-  public function testRecurringGuaranteeRevokesBeforeAnyPayPalPost(): void {
-    $eid = $this->insertEntitlement(['status' => 'active', 'activated' => self::NOW - 500, 'initial_capture_id' => 'CAPTURE-1', 'vip_active' => 1]);
+  /** A legacy missing ID is resolved before reserving/revoking for a refund. */
+  public function testRecurringGuaranteeResolvesPaymentBeforeFinancialPosts(): void {
+    $eid = $this->insertEntitlement(['status' => 'active', 'activated' => self::NOW - 500, 'vip_active' => 1]);
     $this->insertVipMembership($eid);
     $remote = $this->remote('P-BASE');
     $remote['status'] = 'CANCELLED';
     $history = [];
-    $operations = $this->operations([function () use ($eid): Response {
+    $operations = $this->operations(array_merge($this->refundPreflight(), [['access_token' => 'test-token'], function () use ($eid): Response {
       self::assertFalse($this->database->inTransaction());
       self::assertSame('guarantee_refund_pending', $this->manager->load($eid)['status']);
+      self::assertSame('CAPTURE-1', $this->manager->load($eid)['initial_capture_id']);
       self::assertSame(self::NOW, (int) $this->manager->load($eid)['cancellation_requested']);
       self::assertFalse($this->vipMember);
       return new Response(204);
-    }, $remote, ['id' => 'REFUND-1', 'status' => 'COMPLETED']], $history);
+    }, ['access_token' => 'test-token'], $remote, ['access_token' => 'test-token'], ['id' => 'REFUND-1', 'status' => 'COMPLETED']]), $history, FALSE);
     $this->cancellations($operations)->cancel($eid, 7, TRUE);
     self::assertSame('guarantee_refunded', $this->manager->load($eid)['status']);
-    self::assertCount(6, $history);
+    self::assertCount(11, $history);
+    try {
+      $this->cancellations($operations)->cancel($eid, 7, TRUE);
+      self::fail('The recurring guarantee cannot issue another refund.');
+    }
+    catch (\DomainException) {
+      self::assertCount(11, $history);
+    }
+  }
+
+  /** Legacy subscription sales use the sale refund API after the same guards. */
+  public function testRecurringSaleRefundUsesVerifiedOriginalPayment(): void {
+    $eid = $this->insertEntitlement(['status' => 'active', 'activated' => self::NOW - 500]);
+    $remote = $this->remote('P-BASE');
+    $remote['status'] = 'CANCELLED';
+    $history = [];
+    $operations = $this->operations(array_merge($this->refundPreflight(TRUE), [
+      ['access_token' => 'test-token'], new Response(204),
+      ['access_token' => 'test-token'], $remote,
+      ['access_token' => 'test-token'], ['id' => 'REFUND-1', 'state' => 'completed', 'sale_id' => 'SALE-FIRST'],
+    ]), $history, FALSE);
+    $this->cancellations($operations)->cancel($eid, 7, TRUE);
+    self::assertSame('SALE-FIRST', $this->manager->load($eid)['initial_capture_id']);
+    self::assertSame('guarantee_refunded', $this->manager->load($eid)['status']);
+    self::assertSame('REFUND-1', $this->manager->load($eid)['refund_id']);
+    self::assertSame('/v1/payments/sale/SALE-FIRST/refund', $history[11]['request']->getUri()->getPath());
+  }
+
+  /** No payment history means no reservation, revocation, or financial POST. */
+  public function testMissingSubscriptionPaymentLeavesPurchaseUnchanged(): void {
+    $eid = $this->insertEntitlement(['status' => 'active', 'activated' => self::NOW - 500, 'vip_active' => 1]);
+    $this->insertVipMembership($eid);
+    $history = [];
+    $operations = $this->operations([$this->remote('P-BASE'), ['transactions' => [], 'total_items' => 0]], $history);
+    try {
+      $this->cancellations($operations)->cancel($eid, 7, TRUE);
+      self::fail('A refund requires an actual original payment.');
+    }
+    catch (\DomainException) {
+      $row = $this->manager->load($eid);
+      self::assertSame('active', $row['status']);
+      self::assertNull($row['initial_capture_id']);
+      self::assertNull($row['guarantee_requested']);
+      self::assertNull($row['cancellation_requested']);
+      self::assertTrue($this->vipMember);
+      self::assertCount(4, $history);
+    }
+  }
+
+  /** Ownership changes during GET preflight stop the later financial action. */
+  public function testRefundRechecksOwnershipAfterPaymentLookup(): void {
+    $eid = $this->insertEntitlement(['status' => 'active', 'activated' => self::NOW - 500]);
+    $responses = $this->refundPreflight();
+    $payment = array_pop($responses);
+    $responses[] = function () use ($eid, $payment): Response {
+      self::assertFalse($this->database->inTransaction());
+      $this->manager->update($eid, ['purchaser_uid' => 8]);
+      return new Response(200, [], json_encode($payment, JSON_THROW_ON_ERROR));
+    };
+    $history = [];
+    try {
+      $this->cancellations($this->operations($responses, $history, FALSE))->cancel($eid, 7, TRUE);
+      self::fail('A former purchaser cannot continue after preflight.');
+    }
+    catch (\DomainException) {
+      self::assertCount(5, $history);
+      self::assertNull($this->manager->load($eid)['guarantee_requested']);
+      self::assertNull($this->manager->load($eid)['cancellation_requested']);
+      self::assertNull($this->manager->load($eid)['initial_capture_id']);
+    }
+  }
+
+  /** A lost legacy-sale refund reply retains intent and forbids blind retries. */
+  public function testUncertainRecurringSaleRefundRetainsResolvedPayment(): void {
+    $eid = $this->insertEntitlement(['status' => 'active', 'activated' => self::NOW - 500]);
+    $remote = $this->remote('P-BASE');
+    $remote['status'] = 'CANCELLED';
+    $history = [];
+    $operations = $this->operations(array_merge($this->refundPreflight(TRUE), [
+      ['access_token' => 'test-token'], new Response(204),
+      ['access_token' => 'test-token'], $remote,
+      ['access_token' => 'test-token'], new \GuzzleHttp\Exception\ConnectException('Simulated lost sale refund reply.', new \GuzzleHttp\Psr7\Request('POST', 'https://api-m.sandbox.paypal.com/v1/payments/sale/SALE-FIRST/refund')),
+    ]), $history, FALSE);
+    $cancel = $this->cancellations($operations);
+    try {
+      $cancel->cancel($eid, 7, TRUE);
+      self::fail('The lost refund reply must propagate.');
+    }
+    catch (\GuzzleHttp\Exception\ConnectException) {
+      self::assertSame('guarantee_refund_pending', $this->manager->load($eid)['status']);
+      self::assertSame('SALE-FIRST', $this->manager->load($eid)['initial_capture_id']);
+      self::assertSame(self::NOW, (int) $this->manager->load($eid)['guarantee_requested']);
+    }
+    try {
+      $cancel->cancel($eid, 7, TRUE);
+      self::fail('An uncertain sale refund cannot be resent.');
+    }
+    catch (\DomainException) {
+      self::assertCount(12, $history);
+    }
+  }
+
+  /** Already cancelled purchases can refund without sending another cancel. */
+  public function testCancelledRecurringPurchaseCanResolveItsRefundPayment(): void {
+    $eid = $this->insertEntitlement(['status' => 'cancelled', 'activated' => self::NOW - 500, 'cancellation_requested' => self::NOW - 10]);
+    $responses = $this->refundPreflight();
+    $responses[1]['status'] = 'CANCELLED';
+    $history = [];
+    $operations = $this->operations(array_merge($responses, [
+      ['access_token' => 'test-token'], ['id' => 'REFUND-1', 'status' => 'COMPLETED'],
+    ]), $history, FALSE);
+    $this->cancellations($operations)->cancel($eid, 7, TRUE);
+    self::assertSame('guarantee_refunded', $this->manager->load($eid)['status']);
+    self::assertCount(7, $history);
+    self::assertSame('/v2/payments/captures/CAPTURE-1/refund', $history[6]['request']->getUri()->getPath());
   }
 
   /** Abandoning a source-plan approval cannot later be changed by its return. */
@@ -714,15 +829,38 @@ final class SubscriptionReconciliationTest extends KernelTestBase {
   }
 
   /** Builds a real adapter with recorded, deterministic HTTP exchanges. */
-  private function operations(array $bodies, array &$history): PayPalSubscriptionOperations {
+  private function operations(array $bodies, array &$history, bool $authenticate_each = TRUE): PayPalSubscriptionOperations {
     $responses = [];
     foreach ($bodies as $body) {
-      $responses[] = new Response(200, [], '{"access_token":"test-token"}');
+      if ($authenticate_each) {
+        $responses[] = new Response(200, [], '{"access_token":"test-token"}');
+      }
       $responses[] = is_array($body) ? new Response(200, [], json_encode($body, JSON_THROW_ON_ERROR)) : $body;
     }
     $stack = HandlerStack::create(new MockHandler($responses));
     $stack->push(\GuzzleHttp\Middleware::history($history));
     return new PayPalSubscriptionOperations(new Client(['handler' => $stack]));
+  }
+
+  /** Read-only subscription/history/resource exchanges preceding any refund. */
+  private function refundPreflight(bool $sale = FALSE): array {
+    $id = $sale ? 'SALE-FIRST' : 'CAPTURE-1';
+    $responses = [
+      ['access_token' => 'test-token'], $this->remote('P-BASE'),
+      ['access_token' => 'test-token'],
+      ['transactions' => [[
+        'id' => $id, 'status' => 'COMPLETED', 'time' => gmdate('c', self::NOW - 450),
+        'amount_with_breakdown' => ['gross_amount' => ['currency_code' => 'USD', 'value' => '10.00']],
+      ]], 'total_pages' => 1, 'total_items' => 1],
+    ];
+    if ($sale) {
+      $responses[] = new Response(404, [], '{"name":"RESOURCE_NOT_FOUND"}');
+      $responses[] = ['id' => $id, 'state' => 'completed', 'amount' => ['currency' => 'USD', 'total' => '10.00']];
+    }
+    else {
+      $responses[] = ['id' => $id, 'status' => 'COMPLETED', 'amount' => ['currency_code' => 'USD', 'value' => '10.00']];
+    }
+    return $responses;
   }
 
   private function changes(PayPalSubscriptionOperations $operations): PlanChangeManager {
@@ -752,6 +890,7 @@ final class SubscriptionReconciliationTest extends KernelTestBase {
   private function remote(string $plan): array {
     return [
       'id' => 'I-SUB', 'plan_id' => $plan, 'status' => 'ACTIVE',
+      'create_time' => gmdate('c', self::NOW - 500),
       'billing_info' => [
         'next_billing_time' => gmdate('c', self::NOW + 3600),
         'last_payment' => ['time' => gmdate('c', self::NOW - 100)],

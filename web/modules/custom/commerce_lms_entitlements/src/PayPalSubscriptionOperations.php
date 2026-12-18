@@ -148,6 +148,128 @@ final class PayPalSubscriptionOperations {
   }
 
   /**
+   * Resolves the first paid transaction, including its verified refund API type.
+   *
+   * Subscription last_payment contains amount/time, not a transaction ID. Read
+   * history from creation, never substitute a later renewal for a refunded or
+   * unavailable first payment, and refuse incomplete/ambiguous history.
+   */
+  public function resolveSubscriptionRefundTarget(object $gateway, array $subscription, int $now, ?string $recorded_id = NULL): array {
+    $id = (string) ($subscription['id'] ?? '');
+    $created = isset($subscription['create_time']) ? strtotime((string) $subscription['create_time']) : FALSE;
+    if ($id === '' || !$created || $created > $now) {
+      throw new \DomainException('PayPal did not provide a verifiable subscription creation time.');
+    }
+    $config = $gateway->getPluginConfiguration();
+    $base = $this->baseUrl($config);
+    $token = $this->accessToken($base, $config);
+    $headers = ['Authorization' => 'Bearer ' . $token, 'Content-Type' => 'application/json'];
+    $response = $this->request('GET', $base . '/v1/billing/subscriptions/' . rawurlencode($id) . '/transactions', [
+      'headers' => $headers,
+      'query' => ['start_time' => gmdate('Y-m-d\TH:i:s\Z', $created), 'end_time' => gmdate('Y-m-d\TH:i:s\Z', $now)],
+    ]);
+    $body = json_decode((string) $response->getBody(), TRUE, 512, JSON_THROW_ON_ERROR);
+    $rows = $body['transactions'] ?? NULL;
+    foreach (['total_pages', 'total_items'] as $field) {
+      if (isset($body[$field]) && (!is_int($body[$field]) || $body[$field] < 0)) {
+        throw new \DomainException('PayPal returned invalid payment history totals.');
+      }
+    }
+    if (!is_array($rows) || !array_is_list($rows)
+      || (int) ($body['total_pages'] ?? 1) > 1
+      || (isset($body['total_items']) && (int) $body['total_items'] !== count($rows))) {
+      throw new \DomainException('The complete PayPal payment history could not be verified. Please contact support.');
+    }
+    foreach ($body['links'] ?? [] as $link) {
+      if (($link['rel'] ?? '') === 'next') {
+        throw new \DomainException('The complete PayPal payment history could not be verified. Please contact support.');
+      }
+    }
+    $payments = [];
+    foreach ($rows as $row) {
+      if (!is_array($row) || empty($row['id']) || empty($row['time']) || !isset($row['status'])) {
+        throw new \DomainException('PayPal returned incomplete payment evidence.');
+      }
+      if (in_array($row['status'], ['FAILED', 'DECLINED'], TRUE)) {
+        continue;
+      }
+      $time = strtotime((string) $row['time']);
+      $amount = $row['amount_with_breakdown']['gross_amount'] ?? [];
+      if (!$time || $time < $created || $time > $now || !$this->positiveAmount($amount)) {
+        throw new \DomainException('PayPal returned unverifiable payment evidence.');
+      }
+      $row['timestamp'] = $time;
+      $payments[] = $row;
+    }
+    usort($payments, static fn (array $a, array $b): int => $a['timestamp'] <=> $b['timestamp']);
+    $first = $payments[0] ?? NULL;
+    if (!$first || $first['status'] !== 'COMPLETED') {
+      throw new \DomainException('The original payment is unavailable, pending, or already refunded. Please contact support.');
+    }
+    if (isset($payments[1]) && $payments[1]['timestamp'] === $first['timestamp']) {
+      throw new \DomainException('The original PayPal payment is ambiguous. Please contact support.');
+    }
+    if ($recorded_id !== NULL && $recorded_id !== '' && $recorded_id !== (string) $first['id']) {
+      throw new \DomainException('The recorded payment does not match the first PayPal payment. Please contact support.');
+    }
+    $payment_id = (string) $first['id'];
+    // The ID format does not identify the resource type. Probe read-only
+    // capture detail first; only a 404 permits checking the legacy sale API.
+    try {
+      $response = $this->request('GET', $base . '/v2/payments/captures/' . rawurlencode($payment_id), ['headers' => $headers]);
+      $type = 'capture';
+    }
+    catch (RequestException $e) {
+      if ($e->getResponse()?->getStatusCode() !== 404) {
+        throw $e;
+      }
+      $response = $this->request('GET', $base . '/v1/payments/sale/' . rawurlencode($payment_id), ['headers' => $headers]);
+      $type = 'sale';
+    }
+    $payment = json_decode((string) $response->getBody(), TRUE, 512, JSON_THROW_ON_ERROR);
+    $actual_amount = $type === 'capture' ? ($payment['amount'] ?? []) : [
+      'value' => $payment['amount']['total'] ?? '',
+      'currency_code' => $payment['amount']['currency'] ?? '',
+    ];
+    $expected_amount = $first['amount_with_breakdown']['gross_amount'];
+    $completed = $type === 'capture' ? ($payment['status'] ?? '') === 'COMPLETED' : ($payment['state'] ?? '') === 'completed';
+    if (($payment['id'] ?? '') !== $payment_id || !$completed || !$this->positiveAmount($actual_amount)
+      || $actual_amount['currency_code'] !== $expected_amount['currency_code']
+      || $this->normalizeDecimal((string) $actual_amount['value']) !== $this->normalizeDecimal((string) $expected_amount['value'])) {
+      throw new \DomainException('PayPal payment details do not match the original subscription payment. Please contact support.');
+    }
+    return ['id' => $payment_id, 'type' => $type];
+  }
+
+  /** Refunds a verified legacy subscription sale, with a stable request ID. */
+  public function refundSale(object $gateway, string $sale_id): string {
+    $config = $gateway->getPluginConfiguration();
+    $base = $this->baseUrl($config);
+    $response = $this->request('POST', $base . '/v1/payments/sale/' . rawurlencode($sale_id) . '/refund', [
+      'headers' => [
+        'Authorization' => 'Bearer ' . $this->accessToken($base, $config),
+        'Content-Type' => 'application/json',
+        'PayPal-Request-Id' => 'lms-r-' . substr(hash('sha256', 'sale:' . $sale_id), 0, 32),
+      ],
+      'json' => new \stdClass(),
+    ]);
+    $body = json_decode((string) $response->getBody(), TRUE, 512, JSON_THROW_ON_ERROR);
+    if (empty($body['id']) || ($body['state'] ?? '') !== 'completed'
+      || (isset($body['sale_id']) && $body['sale_id'] !== $sale_id)) {
+      throw new \RuntimeException('PayPal refund requires verification before it can be marked complete.');
+    }
+    return (string) $body['id'];
+  }
+
+  /** Rejects zero, negative, malformed, or currency-less refund targets. */
+  private function positiveAmount(array $amount): bool {
+    return is_string($amount['currency_code'] ?? NULL)
+      && preg_match('/^[A-Z]{3}$/', $amount['currency_code']) === 1
+      && preg_match('/^\d+(?:\.\d+)?$/', (string) ($amount['value'] ?? '')) === 1
+      && (float) $amount['value'] > 0;
+  }
+
+  /**
    * Starts a plan revision and returns PayPal's buyer approval URL.
    */
   public function revise(object $gateway, string $subscription_id, string $plan_id, string $return_url, string $cancel_url, string $request_id): string {

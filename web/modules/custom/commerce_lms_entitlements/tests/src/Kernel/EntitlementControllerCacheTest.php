@@ -131,7 +131,7 @@ final class EntitlementControllerCacheTest extends KernelTestBase {
       'suspended recurring' => [['status' => 'suspended'], ['cancel' => 'Cancel subscription']],
       'cancelled within guarantee' => [['status' => 'cancelled'], ['refund' => 'Request guarantee refund']],
       'cancelled outside guarantee' => [['status' => 'cancelled', 'activated' => 1_696_457_600], []],
-      'cancelled without refundable capture' => [['status' => 'cancelled', 'initial_capture_id' => NULL], []],
+      'cancelled recurring resolves missing payment' => [['status' => 'cancelled', 'initial_capture_id' => NULL], ['refund' => 'Request guarantee refund']],
       'eligible lifetime' => [['purchase_type' => 'lifetime'], ['refund' => 'Request guarantee refund']],
       'lifetime outside guarantee' => [['purchase_type' => 'lifetime', 'activated' => 1_696_457_600], []],
       'uncertain cancellation' => [['cancellation_requested' => 1_700_000_000], ['pending' => 'Cancellation awaiting verification']],

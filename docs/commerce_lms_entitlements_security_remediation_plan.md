@@ -563,6 +563,15 @@ in [the 2026-12-18 validation handoff](commerce_lms_entitlements_staging_validat
 The site owner confirmed booking/cancellation/rebooking and native edit/delete
 denial for an ordinary VIP learner. Other item 8 checks remain open.
 
+Ordinary cancellation subsequently passed staging checks: the exact PayPal
+subscription was Inactive, no refund occurred, and the learner retained access.
+A recurring guarantee failed before any financial request because its payment
+ID was missing. The
+[2026-12-18 recurring refund repair](commerce_lms_entitlements_recurring_refund_repair_2026-12-18.md)
+resolves the first payment from authoritative history and verifies its refund
+API resource. The updated local suite passed 133 tests / 481 assertions; actual
+sandbox guarantee refunds and concurrent MariaDB requests remain unverified.
+
 Add locks or equivalent uniqueness/state-transition protection around:
 
 - guarantee refunds;

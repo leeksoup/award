@@ -52,7 +52,7 @@ final class EntitlementController extends ControllerBase {
           if ($record->purchase_type === 'recurring' && in_array($record->status, ['active', 'suspended'], TRUE) && empty($record->cancellation_requested) && empty($record->guarantee_requested) && empty($record->refund_id)) {
             $operations['cancel'] = ['#type' => 'link', '#title' => $this->t('Cancel subscription'), '#url' => Url::fromRoute('commerce_lms_entitlements.cancel', ['eid' => $record->eid])];
           }
-          elseif (($record->status === 'cancelled' || $record->purchase_type === 'lifetime') && !empty($record->initial_capture_id) && GuaranteePolicy::isEligible((array) $record, $this->time->getRequestTime())) {
+          elseif ((($record->purchase_type === 'recurring' && $record->status === 'cancelled') || ($record->purchase_type === 'lifetime' && !empty($record->initial_capture_id))) && GuaranteePolicy::isEligible((array) $record, $this->time->getRequestTime())) {
             $operations['refund'] = ['#type' => 'link', '#title' => $this->t('Request guarantee refund'), '#url' => Url::fromRoute('commerce_lms_entitlements.cancel', ['eid' => $record->eid])];
           }
           elseif (!empty($record->cancellation_requested) && in_array($record->status, ['active', 'suspended', 'plan_mismatch'], TRUE) && empty($record->guarantee_requested)) {

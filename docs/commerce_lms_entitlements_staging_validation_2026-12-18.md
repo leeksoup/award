@@ -110,3 +110,19 @@ Changed PHP files passed lint, root Composer validation passed, and
 `git diff --check` passed. PHPCS remains unavailable. Repeat the staging display
 and stale-form checks after deployment; no remote PayPal result is inferred
 from these local tests.
+
+## Further staging results and recurring refund repair
+
+The site owner confirmed that entitlement 23's saved subscription ID matches
+PayPal's Billing ID, its PayPal status is Inactive, no refund occurred, and its
+learner still has access. Ordinary cancellation and sequential repeat rejection
+therefore passed the reported checks; simultaneous MariaDB requests remain
+untested.
+
+The first guarantee attempt for entitlement 24 failed in preflight. Its
+subscription ID was present but `initial_capture_id` and `guarantee_requested`
+were null, with status still `active`. The missing-payment lookup and refund
+resource repair, its 133-test local result, and the staging continuation are
+documented in
+[the recurring refund repair handoff](commerce_lms_entitlements_recurring_refund_repair_2026-12-18.md).
+An actual successful guarantee refund has not yet been reported.

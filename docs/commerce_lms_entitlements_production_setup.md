@@ -639,6 +639,13 @@ sandbox checks using the purchaser account on disposable test purchases:
 
 ### Investigating uncertain financial operations
 
+Recurring guarantees now resolve the original payment ID from PayPal history
+and verify its capture/sale resource before recording intent. A null historical
+`initial_capture_id` can be repaired by this preflight without a manual ID edit.
+See the [2026-12-18 recurring refund repair](commerce_lms_entitlements_recurring_refund_repair_2026-12-18.md)
+for deployment, supported history, and recovery details. This does not change
+the original-payment-only refund policy or permit resetting uncertain requests.
+
 A successful cancellation retains `cancellation_requested` as its permanent
 retry fence. Its normal final status is `cancelled` (or subsequently `expired`).
 An older marker on `active`, `suspended`, or `plan_mismatch` warrants review;

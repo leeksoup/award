@@ -570,10 +570,8 @@ final class EntitlementManager {
     if ($local === 'active' && empty($entitlement['activated'])) {
       $values['activated'] = $this->time->getRequestTime();
     }
-    $capture = $remote['billing_info']['last_payment']['transaction_id'] ?? NULL;
-    if ($capture && empty($entitlement['initial_capture_id'])) {
-      $values['initial_capture_id'] = $capture;
-    }
+    // Original payment IDs are resolved from authoritative transaction history
+    // during refund preflight; subscription last_payment has no payment ID.
     // Commit the tier flags and membership removals together. A removal
     // failure leaves the revision and ledger retryable on the next fetch.
     try {
