@@ -15,6 +15,54 @@ scope question; no answer had arrived when this draft was written. They remain
 undecided, not implicitly approved or rejected. Trials, proration, changing
 cadence, and provider transfers require separate scope decisions.
 
+### Purchaser and learner association
+
+The user requires the parent/purchaser's email to be associated with the learner
+for site updates and membership management, including a site invitation for a
+new purchaser. Apply this requirement to the ClickBank lifetime path as well as
+monthly and annual purchases. It is an explicit addition to the original
+learner-only pilot. Whether the purchaser also receives course access is a
+pending user preference; do not infer that right from being the buyer.
+
+Current code already stores `buyer_email` on the ClickBank purchase and links
+that purchase to an entitlement containing `learner_email`. However, it sets
+`purchaser_uid = 0` and only resolves/invites the learner. The existing learner
+claim path establishes purchaser ownership for a matching anonymous Commerce
+order, but ClickBank has no Commerce order and does not use that linkage.
+Stored emails therefore do not currently produce a parent account or parent
+membership-management experience.
+
+After independent payment verification, persist the verified purchaser email,
+the pre-checkout learner selection, and their purchase/subscription relationship.
+Keep this relationship separate from either person's email so account email
+changes and repeat purchases do not lose the association. Support one purchaser
+buying for multiple learners and retain the specific purchase behind each link.
+The buyer/learner link identifies the purchasing relationship; it does not by
+itself establish guardianship or permission to see learner progress.
+
+Send the purchaser a role-specific site invitation to claim their purchase and
+linked learner, and the new learner a separate invitation to claim course access.
+Existing accounts authenticate normally rather than receive another account.
+The purchaser claim verifies control of the verified buyer email and assigns
+purchaser ownership without setting `learner_uid` to the purchaser. The current
+learner claim routine cannot simply be reused unchanged for that purpose.
+When buyer and learner emails are the same, use one account and a combined claim
+that records both roles, without duplicate invitations or memberships.
+
+Purchaser messages cover the linked learner's course/membership updates and
+purchase status. Learner messages cover access and learning. Specify the exact
+parent update types and any progress visibility before implementing the account
+screen. Membership management must continue to use provider-specific billing
+actions; a site account alone does not add a ClickBank cancellation/refund API.
+Renewals update the same relationship and do not send another signup invitation.
+Refund or expiry changes course eligibility while preserving purchase history.
+
+Add tests for separate parent/learner emails, same-person checkout, existing
+accounts, one parent with multiple learners, repeated events, separate email
+delivery failures/retries, and claim links that cannot exchange the two roles.
+Confirm that the parent sees only their own purchases/linked learners and that
+any parent course access matches the eventual scope decision.
+
 ## Existing PayPal implementation reviewed
 
 Reviewed `commerce_lms_entitlements/README.md`, its `docs/ARCHITECTURE.md` and
