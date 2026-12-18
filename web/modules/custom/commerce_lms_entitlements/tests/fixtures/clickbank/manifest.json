@@ -1,9 +1,65 @@
 {
   "inventory_version": 1,
   "prepared_on": "2026-12-17",
-  "status": "awaiting_provider_evidence_and_seller_readiness",
+  "status": "awaiting_provider_evidence_annual_enablement_pending",
   "wire_format_schema": false,
   "captured_fixtures": [],
+  "seller_setup": {
+    "source": "user_reported_2026-12-17_not_provider_fixture",
+    "vendor": "equipcath",
+    "payee_status": "approved_and_linked",
+    "customer_support_info_saved": true,
+    "flexible_refunds_enabled": true,
+    "staging_url": "https://staging.suchimyjak.com",
+    "pitch_url": "https://suchimyjak.com/content/attention-catholic-parents-teens",
+    "thank_you_url": "https://suchimyjak.com/afdjfa3-fanlknk-54nklfh2-fnmbjnlhan9",
+    "products": [
+      {
+        "sku": "LIFETIME",
+        "status": "draft_not_submitted",
+        "purchase_type": "lifetime",
+        "category": "digital_website_membership",
+        "price": "397.00",
+        "currency": "USD",
+        "commission_percent": 40,
+        "refund_days": 45,
+        "payment_url": "https://equipcath.pay.clickbank.net/?cbitems=LIFETIME"
+      },
+      {
+        "sku": "MONTHLY",
+        "status": "draft_not_submitted",
+        "purchase_type": "recurring",
+        "category": "digital_website_membership",
+        "price": "19.00",
+        "currency": "USD",
+        "interval": "monthly",
+        "trial": false,
+        "duration": "unlimited",
+        "initial_commission_percent": 40,
+        "renewal_commission_percent": 40,
+        "initial_refund_days": 45,
+        "renewal_refund_days": 45,
+        "payment_url": "https://equipcath.pay.clickbank.net/?cbitems=MONTHLY"
+      },
+      {
+        "sku": "ANNUAL",
+        "status": "planned_not_created",
+        "purchase_type": "recurring",
+        "planned_price": "197.00",
+        "currency": "USD",
+        "planned_interval_months": 12,
+        "billing_enabled": false,
+        "support_ticket": "open_for_annual_enablement"
+      }
+    ],
+    "test_card_generated": false,
+    "test_sales_run": false,
+    "test_rebills_run": false,
+    "test_refunds_run": false,
+    "ins_configured": false,
+    "api_read_permissions_verified": false,
+    "deployed_site_inspected": false
+  },
   "policy_decisions": {
     "cancellation_and_collection_failure": "retain_verified_paid_coverage_without_extra_grace",
     "full_refund_and_chargeback": "remove_affected_payment_coverage_and_preserve_other_verified_coverage",
@@ -21,10 +77,12 @@
     },
     {
       "id": "annual_initial_sale",
+      "availability": "blocked_annual_billing_not_enabled_product_not_created",
       "purpose": "Prove enabled annual product terms, subscription identity, and first paid period."
     },
     {
       "id": "annual_renewal",
+      "availability": "blocked_annual_billing_not_enabled_product_not_created",
       "purpose": "Prove annual renewal coverage and identity without fixed 365-day arithmetic."
     },
     {

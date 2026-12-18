@@ -189,7 +189,11 @@ Preparation and open decisions are tracked in the
 The module now has a fixture intake inventory with zero captured provider
 responses, plus an unconnected coverage evaluator passing 31 synthetic checks.
 All four access-policy choices are confirmed. Step 1 remains in progress until
-seller readiness and the required identity/coverage evidence are established.
+the required identity/coverage evidence is established. Seller `equipcath` has
+user-reported `LIFETIME` (USD 397) and `MONTHLY` (USD 19/month) drafts, no tests
+or INS setup yet, and test host `staging.suchimyjak.com`. Annual billing is
+awaiting ClickBank; `ANNUAL` (USD 197/year) is planned but not created. Continue
+lifetime/monthly evidence work with annual explicitly blocked, not enabled.
 
 Resolve initial/renewal correlation and verified service-period evidence first.
 Record policies for failed collections, reinstatement, partial refunds, and

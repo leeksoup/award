@@ -5,7 +5,9 @@
 Step 1 of the [recurring subscription plan](clickbank_recurring_subscription_plan_2026-12-17.md)
 is in progress. Public API research, the fixture intake contract, and an isolated
 coverage evaluator are prepared. The user has confirmed all four access-policy
-decisions. Seller-account/test readiness and actual provider evidence are open.
+decisions. Seller setup and the staging hostname have now been supplied by the
+user. Actual provider evidence is still missing: no test purchase, renewal,
+refund, or INS delivery has run, and annual billing is awaiting ClickBank.
 No provider fixtures have been supplied or captured in this checkout.
 Do not mark step 1 complete or implement recurring access transitions until its
 policy and identity/coverage evidence gates are resolved.
@@ -14,6 +16,54 @@ Purchaser-first setup after verified payment is already approved. Keep that
 decision: new supported sales must not depend on pre-checkout learner emails.
 Policy work here applies to ClickBank. The PayPal session owns changes to PayPal
 billing behavior and shares the account-setup requirements separately.
+
+## Seller setup supplied by the user
+
+These are user-reported account settings, not API captures or verified deployment
+state. They are also recorded separately from fixtures in the manifest.
+
+- Seller nickname: `equipcath`; payee approved and linked, Customer Support
+  information saved, Flexible Refunds enabled.
+- `LIFETIME`: saved draft, not submitted for approval; one-time digital Website
+  Membership, USD 397, 40% commission, 45-day refund period.
+  Pay link: `https://equipcath.pay.clickbank.net/?cbitems=LIFETIME`.
+- `MONTHLY`: saved draft, not submitted for approval; recurring digital Website
+  Membership, USD 19/month, no trial, unlimited duration; 40% initial and renewal
+  commissions; 45-day refund periods for initial and renewal payments.
+  Pay link: `https://equipcath.pay.clickbank.net/?cbitems=MONTHLY`.
+- `ANNUAL`: planned, not created; USD 197 every 12 months. Annual billing is not
+  enabled on this seller account; the user has an open ClickBank support ticket.
+  This is a blocked future product, not an enabled checkout choice.
+- Both draft products use pitch page
+  `https://suchimyjak.com/content/attention-catholic-parents-teens` and thank-you
+  page `https://suchimyjak.com/afdjfa3-fanlknk-54nklfh2-fnmbjnlhan9`.
+- Integration test site: `https://staging.suchimyjak.com`.
+- No test card has been generated. No sale, rebill, or refund tests have run.
+  INS/webhook is not configured. API-key/read-permission readiness is not yet
+  established. No credentials were supplied or requested in chat.
+
+The supplied pitch/thank-you/staging pages could not be inspected through the
+web browsing tool. In local code the informational return route is
+`/courses/clickbank/thanks`; no mapping from the supplied opaque thank-you path
+to that route was verified. The thank-you page is separate from the POST INS
+endpoint `/commerce-lms-entitlements/clickbank/ins` and must not grant access or
+claim that unimplemented purchaser/learner emails have already been sent.
+Keep the supplied URLs recorded as-is until deployed routing and page content
+are checked; a URL difference alone does not establish an error.
+
+The present pilot still expects a pre-checkout learner intent, a singleton
+lifetime SKU, and lifetime-only fulfillment; it rejects recurring line items
+and recurring lifecycle events. The new coverage evaluator is unconnected.
+Do not enable this pilot on the real seller account expecting the approved
+purchaser-first monthly flow to work. Capturing test-order evidence and proving
+end-to-end site membership are separate stages.
+
+Annual enablement does not block lifetime/monthly evidence collection. Keep
+annual product creation and acceptance explicitly deferred until ClickBank
+enables it; do not substitute a quarterly or fixed-day product and label it
+annual. The user-reported 45-day ClickBank refund setting remains distinct from
+the site's PayPal guarantee. Flexible Refunds makes full-versus-partial return
+evidence important; the recurring partial-return access rule is already approved.
 
 ## Provider evidence findings
 
@@ -66,7 +116,7 @@ after the paid-period examples were explained.
 | Full refund / chargeback | Remove only the affected payment's coverage; retain other verified paid coverage | Approved |
 | Partial refund | Retain current paid access and flag staff review | Approved |
 | Reinstatement | Use remaining verified paid time, or wait for a successful new payment covering the present time | Approved |
-| Seller readiness | Await user's description of products, annual enablement, and test history | Pending |
+| Seller readiness | Lifetime/monthly drafts exist; annual pending; staging supplied; no tests or INS setup | User report recorded; provider evidence pending |
 
 A full return must link to a specific verified payment before changing coverage.
 For example, returning June's payment does not erase a separately verified July
@@ -168,8 +218,31 @@ have explicit review outcomes. If a scenario cannot be reproduced in test mode,
 obtain a supported documented contract or provider clarification and record its
 limits rather than marking a capture passed.
 
-Next: obtain the seller-readiness answer, then collect missing cases using the
-seller's authorized staging environment. The access-policy answers are recorded.
+Next, using `staging.suchimyjak.com` for the integration work:
+
+1. Establish staging bootstrap, installed code/configuration, and private API
+   read permissions. No staging shell or authenticated seller-account connection
+   is available in this repository environment; do not claim these checks passed.
+2. Generate ClickBank test card data for `equipcath` through Vendor Settings →
+   My Site → Testing Your Products. ClickBank documents test-card purchases
+   before product approval; draft status alone does not require waiting for
+   approval to test. Keep the card data out of chat, logs, and fixtures.
+   [Test-payment guide](https://support.clickbank.com/en/articles/10535166-how-do-i-test-a-payment-link)
+3. Prepare a staging evidence-capture path for recurring INS before expecting
+   notifications from tests. The existing lifetime receiver is not a general
+   recurring recorder. Verify delivery readiness without turning on production
+   fulfillment or promising parent/learner emails.
+4. Run lifetime/monthly test purchases and retain sanitized order/product/
+   subscription responses and the corresponding notification evidence. Test
+   renewal, cancellation, and returns through supported test facilities; record
+   any provider limitation rather than fabricate a successful case. A test order
+   can establish provider behavior even before site membership setup is built.
+5. Complete the identity/coverage contract for monthly. Keep annual fixtures
+   blocked until enabled and tested; an eventual monthly implementation may
+   progress with annual disabled rather than treating annual acceptance as done.
+
+The access-policy answers and seller setup are recorded. The next external
+dependency is staging/test-provider evidence, not another policy decision.
 Do not run a purchase, cancellation, refund, or live API mutation merely to fill
 this inventory without the corresponding task authorization.
 
