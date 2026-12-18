@@ -558,6 +558,11 @@ that those site-specific checks have passed.
 
 ### 9. Serialize financial state transitions
 
+Staging progress and the cancellation confirmation rendering repair are tracked
+in [the 2026-12-18 validation handoff](commerce_lms_entitlements_staging_validation_2026-12-18.md).
+The site owner confirmed booking/cancellation/rebooking and native edit/delete
+denial for an ordinary VIP learner. Other item 8 checks remain open.
+
 Add locks or equivalent uniqueness/state-transition protection around:
 
 - guarantee refunds;

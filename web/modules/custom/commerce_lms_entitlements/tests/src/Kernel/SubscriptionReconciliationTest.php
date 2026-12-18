@@ -7,6 +7,7 @@ namespace Drupal\Tests\commerce_lms_entitlements\Kernel;
 use Drupal\commerce_lms_entitlements\Entity\LmsOffer;
 use Drupal\commerce_lms_entitlements\EntitlementManager;
 use Drupal\commerce_lms_entitlements\EntitlementMembershipManager;
+use Drupal\commerce_lms_entitlements\Form\CancelEntitlementForm;
 use Drupal\commerce_lms_entitlements\Form\ChangeTierForm;
 use Drupal\commerce_lms_entitlements\Mailer\EntitlementMailerInterface;
 use Drupal\commerce_lms_entitlements\PayPalSubscriptionOperations;
@@ -168,6 +169,40 @@ final class SubscriptionReconciliationTest extends KernelTestBase {
         $this->createMock(\Drupal\Core\Session\AccountProxyInterface::class),
       ),
     );
+  }
+
+  /**
+   * Opening the cancellation confirmation renders without financial requests.
+   *
+   * @dataProvider cancellationFormProvider
+   */
+  public function testCancellationConfirmationRenders(string $purchase_type, bool $eligible): void {
+    $eid = $this->insertEntitlement([
+      'status' => 'active',
+      'purchase_type' => $purchase_type,
+      'activated' => self::NOW - ($eligible ? 86400 : 41 * 86400),
+    ]);
+    $request = Request::create('/my-lms-subscriptions/' . $eid . '/cancel');
+    $request->setSession(new Session(new MockArraySessionStorage()));
+    $this->container->get('request_stack')->push($request);
+    $history = [];
+    $form = new CancelEntitlementForm($this->manager, $this->cancellations($this->operations([], $history)));
+    $build = $form->buildForm([], new FormState(), $eid);
+
+    self::assertSame('Cancel this course subscription?', $build['#title']);
+    self::assertSame($eid, $build['eid']['#value']);
+    self::assertSame($eligible, isset($build['guarantee']));
+    self::assertSame('submit', $build['actions']['submit']['#type']);
+    self::assertSame('active', $this->manager->load($eid)['status']);
+    self::assertSame([], $history);
+  }
+
+  public static function cancellationFormProvider(): array {
+    return [
+      'recurring with guarantee' => ['recurring', TRUE],
+      'recurring outside guarantee' => ['recurring', FALSE],
+      'lifetime with guarantee' => ['lifetime', TRUE],
+    ];
   }
 
   /** A normal tier-change submission can redirect to PayPal for approval. */

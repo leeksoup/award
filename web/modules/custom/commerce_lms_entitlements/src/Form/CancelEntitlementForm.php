@@ -23,7 +23,7 @@ final class CancelEntitlementForm extends ConfirmFormBase {
   }
 
   public function getFormId(): string { return 'commerce_lms_entitlements_cancel'; }
-  public function getQuestion(): string { return $this->t('Cancel this course subscription?'); }
+  public function getQuestion(): string { return (string) $this->t('Cancel this course subscription?'); }
   public function getCancelUrl(): Url { return Url::fromRoute('commerce_lms_entitlements.my_subscriptions'); }
 
   public function buildForm(array $form, FormStateInterface $form_state, $eid = NULL): array {
