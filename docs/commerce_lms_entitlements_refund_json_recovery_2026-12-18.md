@@ -82,4 +82,18 @@ HTTP 415 followed by guarded recovery with the original request ID, no second
 cancellation, owner/target/environment checks, the replay window, already
 refunded evidence, and all prior item 8/9 suites. PHP lint, root Composer
 validation, and whitespace checks passed. PHPCS is unavailable. PayPal responses
-are mocked: actual recovery of entitlement 24 remains a staging validation task.
+are mocked; the separate reported staging result is recorded below.
+
+## Reported staging result
+
+The site owner ran the guarded recovery and received `Refund completed.` They
+then confirmed a visible PayPal refund against a payment on the expected date,
+local status `guarantee_refunded` for entitlement 24, removal of the learner's
+course access, and rejection of another cancellation submission. The recurring
+refund recovery and sequential repeat-rejection checks therefore pass the
+reported staging checks.
+
+The successful refund used operator recovery after the HTTP 415 failure. A
+fresh recurring browser submission after the final encoding repair has not
+been separately reported. The lifetime guarantee case, overlapping MariaDB
+requests, and the outstanding item 8/9 checks remain separate validation tasks.

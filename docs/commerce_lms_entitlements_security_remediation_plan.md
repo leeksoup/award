@@ -570,13 +570,19 @@ ID was missing. The
 [2026-12-18 recurring refund repair](commerce_lms_entitlements_recurring_refund_repair_2026-12-18.md)
 resolves the first payment from authoritative history and verifies its refund
 API resource. The updated local suite passed 133 tests / 481 assertions; actual
-sandbox guarantee refunds and concurrent MariaDB requests remain unverified.
+sandbox guarantee refunds and concurrent MariaDB requests were unverified at
+that point.
 
 Staging then reached the capture-refund API but received HTTP 415 for missing
 JSON encoding. The [JSON repair and guarded pending-refund recovery](commerce_lms_entitlements_refund_json_recovery_2026-12-18.md)
 preserve recorded intent and reuse the same refund request ID. Local regression
-coverage now passes 149 tests / 528 assertions. The site owner reports
-`guarantee_refund_pending`; a successful remote guarantee refund is still pending.
+coverage now passes 149 tests / 528 assertions. The site owner completed guarded
+recovery and confirmed a PayPal refund, `guarantee_refunded` for entitlement 24,
+removed learner course access, and rejection of a further cancellation
+submission. Recurring refund recovery and sequential repeat rejection pass the
+reported staging checks. A fresh recurring browser submission after the final
+repair, the lifetime guarantee case, overlapping MariaDB requests, and other
+previously listed item 8/9 checks remain unreported.
 
 Add locks or equivalent uniqueness/state-transition protection around:
 

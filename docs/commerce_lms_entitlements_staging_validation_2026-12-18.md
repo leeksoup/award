@@ -132,4 +132,16 @@ refund endpoint, which returned HTTP 415 Unsupported Media Type. The site owner
 confirmed `guarantee_refund_pending` and no access. The
 [JSON encoding repair and recovery handoff](commerce_lms_entitlements_refund_json_recovery_2026-12-18.md)
 contains the correction and exact sandbox recovery command. Pending flags must
-be preserved; no successful remote guarantee refund has yet been reported.
+be preserved. At that stage, no successful guarantee refund had been reported.
+
+The site owner subsequently completed the guarded recovery and confirmed:
+
+- PayPal shows the refund against a payment on the expected date.
+- Entitlement 24 shows `guarantee_refunded` in Drupal.
+- The learner's course access is gone.
+- Another cancellation submission was blocked.
+
+Recurring refund recovery and sequential repeat rejection pass these reported
+checks. The next browser case is a separate eligible sandbox lifetime purchase.
+Fresh recurring submission after the final repair, simultaneous MariaDB
+requests, and the other previously listed untested cases remain unreported.
