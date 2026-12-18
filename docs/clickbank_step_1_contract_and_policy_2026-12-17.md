@@ -38,6 +38,9 @@ state. They are also recorded separately from fixtures in the manifest.
   `https://suchimyjak.com/content/attention-catholic-parents-teens` and thank-you
   page `https://suchimyjak.com/afdjfa3-fanlknk-54nklfh2-fnmbjnlhan9`.
 - Integration test site: `https://staging.suchimyjak.com`.
+- The user can run Drush commands there and paste sanitized output. The
+  [read-only staging preflight](clickbank_staging_preflight_2026-12-17.md) is
+  prepared; its bootstrapped output is still pending.
 - No test card has been generated. No sale, rebill, or refund tests have run.
   INS/webhook is not configured. API-key/read-permission readiness is not yet
   established. No credentials were supplied or requested in chat.
