@@ -1,0 +1,79 @@
+{
+  "inventory_version": 1,
+  "prepared_on": "2026-12-17",
+  "status": "awaiting_provider_evidence_and_seller_readiness",
+  "wire_format_schema": false,
+  "captured_fixtures": [],
+  "policy_decisions": {
+    "cancellation_and_collection_failure": "retain_verified_paid_coverage_without_extra_grace",
+    "full_refund_and_chargeback": "remove_affected_payment_coverage_and_preserve_other_verified_coverage",
+    "partial_refund": "retain_paid_coverage_and_require_staff_review",
+    "reinstatement": "use_existing_verified_paid_time_or_wait_for_successful_payment_covering_now"
+  },
+  "required_cases": [
+    {
+      "id": "monthly_initial_sale",
+      "purpose": "Prove product terms, buyer identity, subscription identity, and first paid period."
+    },
+    {
+      "id": "monthly_renewal",
+      "purpose": "Link a distinct successful renewal payment to the initial subscription and its coverage."
+    },
+    {
+      "id": "annual_initial_sale",
+      "purpose": "Prove enabled annual product terms, subscription identity, and first paid period."
+    },
+    {
+      "id": "annual_renewal",
+      "purpose": "Prove annual renewal coverage and identity without fixed 365-day arithmetic."
+    },
+    {
+      "id": "cancel_with_remaining_coverage",
+      "purpose": "Distinguish stopped renewal from already purchased coverage."
+    },
+    {
+      "id": "collection_failure_and_retry",
+      "purpose": "Distinguish a failed attempt and rescheduled billing from a successful paid renewal."
+    },
+    {
+      "id": "collection_recovery",
+      "purpose": "Prove coverage after a previously failed collection succeeds."
+    },
+    {
+      "id": "reinstate_with_and_without_paid_coverage",
+      "purpose": "Separate subscription reinstatement from successful payment and remaining coverage."
+    },
+    {
+      "id": "full_refund_current_payment",
+      "purpose": "Correlate a full return with its payment and current subscription state."
+    },
+    {
+      "id": "full_refund_older_payment",
+      "purpose": "Distinguish a reversed historical period from a newer non-reversed paid period."
+    },
+    {
+      "id": "partial_refund",
+      "purpose": "Identify a partial return and its affected payment without inventing coverage semantics."
+    },
+    {
+      "id": "chargeback_or_insufficient_funds_reversal",
+      "purpose": "Correlate the reversal and canonical subscription; establish supported type differences."
+    },
+    {
+      "id": "subscription_completed",
+      "purpose": "Establish final service-period semantics when a finite product finishes."
+    },
+    {
+      "id": "reporting_delay_or_disagreement",
+      "purpose": "Observe freshness and conflicts across event, order, and subscription sources."
+    },
+    {
+      "id": "month_end_and_leap_day",
+      "purpose": "Confirm configured billing calendar and timezone behavior using supported evidence."
+    },
+    {
+      "id": "test_and_live_contract_equivalence",
+      "purpose": "Establish documented limits or evidence for applying test response shapes to live events."
+    }
+  ]
+}

@@ -1,0 +1,180 @@
+# ClickBank step 1: evidence contract and access policy
+
+## Status
+
+Step 1 of the [recurring subscription plan](clickbank_recurring_subscription_plan_2026-12-17.md)
+is in progress. Public API research, the fixture intake contract, and an isolated
+coverage evaluator are prepared. The user has confirmed all four access-policy
+decisions. Seller-account/test readiness and actual provider evidence are open.
+No provider fixtures have been supplied or captured in this checkout.
+Do not mark step 1 complete or implement recurring access transitions until its
+policy and identity/coverage evidence gates are resolved.
+
+Purchaser-first setup after verified payment is already approved. Keep that
+decision: new supported sales must not depend on pre-checkout learner emails.
+Policy work here applies to ClickBank. The PayPal session owns changes to PayPal
+billing behavior and shares the account-setup requirements separately.
+
+## Provider evidence findings
+
+| Evidence | Established by public documentation | Still needs a seller-account example |
+| --- | --- | --- |
+| Orders | Receipt lookup, transaction list, and line-item data; status check uses the initial purchase receipt | JSON wrappers/types; renewal-to-initial-purchase correlation; transaction uniqueness and refund linkage |
+| Subscription status check | Inactive/missing/unauthorized cases can all produce 403 | Distinguish cancellation, reversal, permission failure, and nonexistent receipt with corroborating data |
+| INS | Separate sale, rebill, cancellation, reinstatement, failed-authorization, and reversal event families | Vendor-role payloads for each supported event; corresponding independently fetched state |
+| Product | Products API describes pricing, recurring frequency/duration/trial data, and approval status | Approved monthly/annual product responses and how initial versus rebill prices are represented |
+| Subscription reporting | Analytics and seller reporting expose subscription data beyond transaction history | Exact response shape and update timing; reliable coverage meaning after failures, cancellation, and refund |
+
+Orders documentation supports the initial-receipt status check but not a general
+rule that its 403 response means access should be revoked. An upcoming billing
+date is also not evidence that a payment succeeded. Retain independent payment
+verification. [Orders API](https://support.clickbank.com/en/articles/10535407-orders-api)
+
+The Analytics API is a candidate subscription-state source. Its documented
+result includes `receipt`, `status`, `nextPaymentDate`, `subCancelDate`,
+`subEndDate`, and payment counts. It also documents data freshness and timezone
+limitations. Those fields require validation against transaction history; none
+is accepted here as a paid-through contract. Capture its freshness/status along
+with subscription examples. [Analytics API](https://support.clickbank.com/en/articles/10535402-analytics-api)
+
+The seller subscription report lists End of Service Date and billing failure
+information; compare those with API data during evidence collection. A manual
+report may help establish semantics but is not yet an automated runtime source.
+[Subscription reporting](https://support.clickbank.com/en/articles/10535314-subscription-reporting-on-clickbank)
+
+Orders Read alone does not establish access to Products or Analytics. Confirm
+the seller's available API permissions before selecting an additional read-only
+source. The older Analytics guide still mentions developer/clerk keys; the newer
+key guide says developer keys are no longer required. Verify the current account
+authentication contract rather than copying legacy examples or requesting
+credentials in chat. [API keys](https://support.clickbank.com/en/articles/10535395-how-to-create-clickbank-api-keys),
+[Products API](https://support.clickbank.com/en/articles/10535408-products-api)
+
+Annual billing is documented as account-controlled. Confirm enablement before
+an annual acceptance purchase. Calendar/date behavior must be proven for the
+configured product; do not invent fixed 30/365-day coverage or infer a parent
+receipt by removing a suffix. [Recurring products](https://support.clickbank.com/en/articles/10535175-selling-recurring-products)
+
+## User policy decisions
+
+All four access rules below are approved by the user, including reinstatement
+after the paid-period examples were explained.
+
+| Decision | Selected rule or pending proposal | Status |
+| --- | --- | --- |
+| Cancellation / failed collection | Keep access until last verified paid period ends; no added grace | Approved |
+| Full refund / chargeback | Remove only the affected payment's coverage; retain other verified paid coverage | Approved |
+| Partial refund | Retain current paid access and flag staff review | Approved |
+| Reinstatement | Use remaining verified paid time, or wait for a successful new payment covering the present time | Approved |
+| Seller readiness | Await user's description of products, annual enablement, and test history | Pending |
+
+A full return must link to a specific verified payment before changing coverage.
+For example, returning June's payment does not erase a separately verified July
+payment. A partial return neither extends nor truncates the purchased interval
+automatically; it preserves that interval and creates a visible review case.
+Manual memberships and access supported by another eligible entitlement remain
+protected. The existing lifetime reversal rule remains terminal unless scope
+is explicitly changed.
+
+Reinstatement example: paid through June 30 and reinstated June 20 means paid
+coverage still includes today. Reinstatement on July 3 after that coverage has
+ended does not itself prove that July was paid. The approved rule requires
+a verified payment covering July 3 before granting access again.
+
+## Implemented policy slice
+
+`ClickBankCoveragePolicy::evaluate()` evaluates a normalized, independently
+verified payment history for one canonical subscription. It is not wired into
+checkout, event workers, invitations, reconciliation, or membership operations.
+No provider response adapter, service registration, schema update, or live
+behavior change is included in this slice.
+
+The internal input records carry a subscription identity, unique payment
+identity, explicit verification, service start/end timestamps, and reconciled
+payment state. These names are internal contract choices, not asserted ClickBank
+JSON fields. Each payment occurs once; duplicate/conflicting states, unknown
+states, wrong subscription identity, and invalid/unverified intervals throw a
+review exception rather than authorize access. A future adapter must prove
+those facts from the outstanding fixtures before passing records here.
+
+The result reports current paid coverage, its continuous end boundary, and
+whether a partial return needs staff review. It removes fully reversed payments
+from coverage while preserving other paid intervals. It joins adjacent or
+overlapping verified periods but never bridges a gap or adds grace. Future paid
+time alone does not grant current access. Partial returns preserve their paid
+interval and request review. Cancellation, failure, and reinstatement cannot
+create a new paid period. An explicit learner assignment remains a separate
+requirement before any course grant.
+
+Repository checks:
+
+```bash
+php -l web/modules/custom/commerce_lms_entitlements/src/ClickBankCoveragePolicy.php
+php -l web/modules/custom/commerce_lms_entitlements/tests/check-clickbank-coverage-policy.php
+php web/modules/custom/commerce_lms_entitlements/tests/check-clickbank-coverage-policy.php
+composer validate --no-check-publish
+git diff --check
+```
+
+Both PHP files passed lint and all 31 standalone synthetic coverage checks
+passed. These include exact expiry, recovery after a gap, future/adjacent/
+overlapping periods, historic full refunds with newer payments, partial returns,
+chargebacks, and malformed/conflicting evidence. This is not a PHPUnit run or
+a provider/Drupal integration test. The JSON inventory and local document links
+were also validated. No YAML was changed.
+
+Cancellation, a payment return, and learner assignment remain separate facts.
+ClickBank's policy distinguishes cancelling future charges from returning a
+payment. These choices define site access; they do not change provider policy
+or issue a refund/cancellation. [ClickBank policy](https://support.clickbank.com/en/articles/10535349-clickbank-s-return-and-subscription-cancellation-policy)
+
+## Fixture intake and coverage contract
+
+The module's [fixture directory](../web/modules/custom/commerce_lms_entitlements/tests/fixtures/clickbank/README.md)
+contains a machine-readable inventory of missing evidence, not fabricated
+provider responses. For each captured case, record the endpoint/request shape
+without credentials, response status and relevant pagination/freshness headers,
+capture time, product settings, and the matching INS payload if available.
+Use consistently pseudonymized test identifiers across all related records.
+
+The contract to establish is:
+
+1. **Identity:** provider/vendor + canonical subscription identity + unique
+   payment identity. Show initial and renewal transactions referring to the same
+   subscription without relying on buyer email or assumed receipt formatting.
+2. **Commercial terms:** exact product/SKU, monthly/annual cadence, quantity one,
+   expected price/currency, trial/duration settings, and approved offer mapping.
+3. **Payment evidence:** successful initial/renewal payment, or a reversal linked
+   to its affected payment. A notification, scheduled date, or total payment
+   count alone is insufficient for a new grant.
+4. **Coverage:** a justified start/end interval and timezone, including month-end,
+   leap-day, failed retry, cancellation, and reinstatement behavior. Identify the
+   exact source fields and transformation, then verify them against test results.
+5. **Ordering/freshness:** ordering or version evidence for current subscription
+   state; what happens when INS and APIs disagree or reports lag. Unknown facts
+   must produce visible review and cannot extend verified coverage.
+
+Public documentation examples can inform contract questions but do not count as
+account fixtures. Synthetic test cases may later exercise approved internal
+policy; label them separately from captured provider evidence. A test-only sample
+does not establish that the same wire contract holds for live events.
+
+## Exit criteria and next action
+
+Step 1 completes when the user's policy answers are recorded; actual sanitized
+examples establish subscription/payment correlation and verified coverage;
+supported response shapes and permissions are documented; and unresolved cases
+have explicit review outcomes. If a scenario cannot be reproduced in test mode,
+obtain a supported documented contract or provider clarification and record its
+limits rather than marking a capture passed.
+
+Next: obtain the seller-readiness answer, then collect missing cases using the
+seller's authorized staging environment. The access-policy answers are recorded.
+Do not run a purchase, cancellation, refund, or live API mutation merely to fill
+this inventory without the corresponding task authorization.
+
+There is no database update or runtime integration in this slice. Rollback is
+removal of the unreferenced evaluator, standalone checks, and preparation
+documents/inventory; no existing table or financial record changes. Existing
+runtime behavior and disabled defaults remain unchanged. PHPUnit/PHPCS and a
+bootstrapped site are absent here; no real purchase or course-access test ran.

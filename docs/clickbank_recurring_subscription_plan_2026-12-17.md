@@ -184,18 +184,26 @@ ClickBank change, and assess any PayPal policy correction separately with tests.
 
 ### 1. Establish fixtures and access policy
 
+Preparation and open decisions are tracked in the
+[step 1 contract and policy record](clickbank_step_1_contract_and_policy_2026-12-17.md).
+The module now has a fixture intake inventory with zero captured provider
+responses, plus an unconnected coverage evaluator passing 31 synthetic checks.
+All four access-policy choices are confirmed. Step 1 remains in progress until
+seller readiness and the required identity/coverage evidence are established.
+
 Resolve initial/renewal correlation and verified service-period evidence first.
 Record policies for failed collections, reinstatement, partial refunds, and
 refunds of older periods while a newer payment exists. Distinguish automatic
 provider actions from site access policy. Unknown or contradictory records go
 to visible review and cannot extend access.
 
-Proposed default: retain already verified coverage on cancellation or collection
-failure, expire at its deadline, and restore only upon verified payment covering
-the current period. Do not grant free retry grace by default. Refund/chargeback
-handling must account for the affected payment and any remaining coverage;
-approval of that rule is required before implementation. Preserve the lifetime
-pilot's terminal reversal behavior.
+Approved access rules: retain already verified coverage on cancellation or
+collection failure and expire at its deadline, with no additional grace. A full
+refund or chargeback removes only the affected payment's coverage; other
+verified paid coverage remains eligible. A partial refund retains paid coverage
+and creates a staff review case. Reinstatement uses remaining verified paid time;
+otherwise access waits for a successful payment covering the current date.
+Preserve the lifetime pilot's terminal reversal behavior.
 
 ### 2. Add product mappings and durable subscription storage
 
