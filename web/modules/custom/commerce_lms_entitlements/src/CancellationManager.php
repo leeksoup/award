@@ -87,6 +87,79 @@ final class CancellationManager {
     });
   }
 
+  /**
+   * Retries reviewed pending recurring refunds without clearing their intent.
+   *
+   * For trusted operator code after investigating the original failure, not
+   * normal form resubmission. The expected ID/type must come from the failed
+   * financial request. Only the same verified resource/key can be retried.
+   */
+  public function retryPendingRecurringRefund(int $eid, int $purchaser_uid, string $payment_id, string $payment_type, string $expected_mode = 'test'): void {
+    if ($this->database->inTransaction()) {
+      throw new \LogicException('Refund recovery cannot run inside a caller transaction.');
+    }
+    if (!in_array($payment_type, ['capture', 'sale'], TRUE) || !in_array($expected_mode, ['test', 'live'], TRUE)) {
+      throw new \DomainException('The original refund resource type and expected gateway mode must be supplied.');
+    }
+    $this->transitions->run($eid, function () use ($eid, $purchaser_uid, $payment_id, $payment_type, $expected_mode): void {
+      $transaction = $this->database->startTransaction();
+      $entitlement = $this->pendingRecurringGuarantee($eid, $purchaser_uid, $payment_id);
+      $order = $this->entityTypeManager->getStorage('commerce_order')->load($entitlement['order_id']);
+      $gateway_id = $order?->get('payment_gateway')->target_id;
+      $gateway = $gateway_id ? $this->entityTypeManager->getStorage('commerce_payment_gateway')->load($gateway_id) : NULL;
+      if (!$gateway) {
+        throw new \RuntimeException('The original order payment gateway no longer exists.');
+      }
+      if (($gateway->getPluginConfiguration()['mode'] ?? '') !== $expected_mode) {
+        throw new \DomainException('The original gateway does not match the expected recovery environment.');
+      }
+      unset($transaction);
+      $remote = $this->paypal->fetchSubscription($gateway, (string) $entitlement['paypal_subscription_id']);
+      $this->entitlements->validateRemoteSubscription($entitlement, $remote);
+      if (!in_array($remote['status'], ['CANCELLED', 'EXPIRED'], TRUE)) {
+        throw new \DomainException('Refund recovery requires verified remote cancellation.');
+      }
+      $target = $this->paypal->resolveSubscriptionRefundTarget($gateway, $remote, $this->time->getCurrentTime(), $payment_id);
+      if ($target['type'] !== $payment_type) {
+        throw new \DomainException('The verified payment type differs from the original refund request.');
+      }
+      $transaction = $this->database->startTransaction();
+      $current = $this->pendingRecurringGuarantee($eid, $purchaser_uid, $payment_id);
+      foreach (['order_id', 'offer_id', 'paypal_subscription_id', 'paypal_plan_id', 'subscription_campaign_id', 'guarantee_requested', 'cancellation_requested'] as $field) {
+        if ($current[$field] !== $entitlement[$field]) {
+          throw new \DomainException('The purchase changed during recovery verification.');
+        }
+      }
+      unset($transaction);
+      $this->entitlements->revokeImmediately($current);
+      // Preserve the original target/key while using the corrected JSON body.
+      // No second cancellation, new payment target, or flag reset is allowed.
+      $refund_id = $payment_type === 'sale'
+        ? $this->paypal->refundSale($gateway, $payment_id)
+        : $this->paypal->refundCapture($gateway, $payment_id);
+      $this->entitlements->update($eid, ['status' => 'guarantee_refunded', 'refund_id' => $refund_id, 'access_through' => NULL]);
+    });
+  }
+
+  /** Validates a reserved refund under the caller's entitlement row lock. */
+  private function pendingRecurringGuarantee(int $eid, int $purchaser_uid, string $payment_id): array {
+    $row = $this->database->select('commerce_lms_entitlement', 'e')->fields('e')->condition('eid', $eid)->forUpdate()->execute()->fetchAssoc();
+    if (!$row || (int) $row['purchaser_uid'] !== $purchaser_uid || $row['source'] !== 'commerce_paypal'
+      || $row['purchase_type'] !== 'recurring' || $row['status'] !== 'guarantee_refund_pending'
+      || empty($row['guarantee_requested']) || empty($row['cancellation_requested'])
+      || !empty($row['refund_id']) || empty($row['paypal_subscription_id'])
+      || $payment_id === '' || $row['initial_capture_id'] !== $payment_id) {
+      throw new \DomainException('The purchase does not match the pending refund selected for recovery.');
+    }
+    // A conservative shared window covers legacy sale request-ID retention
+    // too. Older reservations need manual PayPal review rather than replay.
+    $age = $this->time->getCurrentTime() - (int) $row['guarantee_requested'];
+    if ($age < 0 || $age >= 30 * 86400) {
+      throw new \DomainException('This refund is outside the safe request-ID replay window.');
+    }
+    return $row;
+  }
+
   /** Reloads and checks ownership/eligibility under the caller's row lock. */
   private function eligiblePurchase(int $eid, int $purchaser_uid, bool $guarantee): array {
     $entitlement = $this->database->select('commerce_lms_entitlement', 'e')->fields('e')->condition('eid', $eid)->forUpdate()->execute()->fetchAssoc();

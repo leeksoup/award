@@ -639,6 +639,12 @@ sandbox checks using the purchaser account on disposable test purchases:
 
 ### Investigating uncertain financial operations
 
+For the diagnosed HTTP 415 capture-refund failure and existing pending intent,
+use the [JSON repair and reviewed recovery guide](commerce_lms_entitlements_refund_json_recovery_2026-12-18.md).
+Its operator-only service verifies the original target and gateway environment,
+preserves intent, and reuses the original request ID. Normal form resubmission
+remains blocked; do not clear flags to bypass it.
+
 Recurring guarantees now resolve the original payment ID from PayPal history
 and verify its capture/sale resource before recording intent. A null historical
 `initial_capture_id` can be repaired by this preflight without a manual ID edit.

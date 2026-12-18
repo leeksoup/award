@@ -307,7 +307,15 @@ final class PayPalSubscriptionOperations {
   public function refundCapture(object $gateway, string $capture_id): string {
     $config = $gateway->getPluginConfiguration();
     $base = $this->baseUrl($config);
-    $response = $this->request('POST', $base . '/v2/payments/captures/' . rawurlencode($capture_id) . '/refund', ['headers' => ['Authorization' => 'Bearer ' . $this->accessToken($base, $config), 'PayPal-Request-Id' => 'lms-r-' . substr(hash('sha256', $capture_id), 0, 32)]]);
+    $response = $this->request('POST', $base . '/v2/payments/captures/' . rawurlencode($capture_id) . '/refund', [
+      'headers' => [
+        'Authorization' => 'Bearer ' . $this->accessToken($base, $config),
+        'Content-Type' => 'application/json',
+        'PayPal-Request-Id' => 'lms-r-' . substr(hash('sha256', $capture_id), 0, 32),
+        'Accept' => 'application/json',
+      ],
+      'json' => new \stdClass(),
+    ]);
     $body = json_decode((string) $response->getBody(), TRUE, 512, JSON_THROW_ON_ERROR);
     if (empty($body['id']) || ($body['status'] ?? '') !== 'COMPLETED') {
       throw new \RuntimeException('PayPal refund requires verification before it can be marked complete.');

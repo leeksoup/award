@@ -784,6 +784,177 @@ final class SubscriptionReconciliationTest extends KernelTestBase {
     self::assertSame('/v2/payments/captures/CAPTURE-1/refund', $history[6]['request']->getUri()->getPath());
   }
 
+  /** A reviewed 415 retries the same refund key without a second cancellation. */
+  public function testPendingRecurringRefundRecoveryReusesOriginalRequest(): void {
+    $eid = $this->insertEntitlement(['status' => 'active', 'activated' => self::NOW - 500]);
+    $remote = $this->remote('P-BASE');
+    $remote['status'] = 'CANCELLED';
+    $recovery = $this->refundPreflight();
+    $recovery[1] = $remote;
+    $history = [];
+    $operations = $this->operations(array_merge($this->refundPreflight(), [
+      ['access_token' => 'test-token'], new Response(204),
+      ['access_token' => 'test-token'], $remote,
+      ['access_token' => 'test-token'], new Response(415, [], '{"name":"UNSUPPORTED_MEDIA_TYPE"}'),
+    ], $recovery, [
+      ['access_token' => 'test-token'], ['id' => 'REFUND-1', 'status' => 'COMPLETED'],
+    ]), $history, FALSE);
+    $cancel = $this->cancellations($operations);
+    try {
+      $cancel->cancel($eid, 7, TRUE);
+      self::fail('The original rejected refund must remain pending.');
+    }
+    catch (\GuzzleHttp\Exception\ClientException) {
+      self::assertSame('guarantee_refund_pending', $this->manager->load($eid)['status']);
+      self::assertSame('CAPTURE-1', $this->manager->load($eid)['initial_capture_id']);
+    }
+    $cancel->retryPendingRecurringRefund($eid, 7, 'CAPTURE-1', 'capture');
+    $row = $this->manager->load($eid);
+    self::assertSame('guarantee_refunded', $row['status']);
+    self::assertSame('REFUND-1', $row['refund_id']);
+    self::assertSame(self::NOW, (int) $row['guarantee_requested']);
+    self::assertSame(self::NOW, (int) $row['cancellation_requested']);
+    self::assertSame($history[10]['request']->getHeaderLine('PayPal-Request-Id'), $history[17]['request']->getHeaderLine('PayPal-Request-Id'));
+    self::assertSame('{}', (string) $history[17]['request']->getBody());
+    self::assertSame('application/json', $history[17]['request']->getHeaderLine('Content-Type'));
+    $cancellations = array_filter($history, static fn (array $exchange): bool => str_ends_with($exchange['request']->getUri()->getPath(), '/cancel'));
+    self::assertCount(1, $cancellations);
+    try {
+      $cancel->retryPendingRecurringRefund($eid, 7, 'CAPTURE-1', 'capture');
+      self::fail('A completed recovery cannot be repeated.');
+    }
+    catch (\DomainException) {
+      self::assertCount(18, $history);
+    }
+  }
+
+  /**
+   * Recovery cannot change ownership/target or outlive the safe replay window.
+   *
+   * @dataProvider invalidRecoveryProvider
+   */
+  public function testPendingRefundRecoveryRejectsInvalidState(array $overrides, int $purchaser_uid = 7, string $payment_id = 'CAPTURE-1'): void {
+    $eid = $this->insertEntitlement($overrides + [
+      'status' => 'guarantee_refund_pending', 'activated' => self::NOW - 500,
+      'guarantee_requested' => self::NOW, 'cancellation_requested' => self::NOW,
+      'initial_capture_id' => 'CAPTURE-1',
+    ]);
+    $history = [];
+    try {
+      $this->cancellations($this->operations([], $history))->retryPendingRecurringRefund($eid, $purchaser_uid, $payment_id, 'capture');
+      self::fail('The invalid recovery must be rejected.');
+    }
+    catch (\DomainException) {
+      self::assertSame([], $history);
+      self::assertSame($overrides['status'] ?? 'guarantee_refund_pending', $this->manager->load($eid)['status']);
+    }
+  }
+
+  public static function invalidRecoveryProvider(): array {
+    return [
+      'wrong purchaser' => [[], 8],
+      'wrong payment' => [[], 7, 'OTHER'],
+      'not pending' => [['status' => 'active']],
+      'completed refund' => [['refund_id' => 'REFUND-EXISTING']],
+      'missing guarantee intent' => [['guarantee_requested' => NULL]],
+      'missing cancellation intent' => [['cancellation_requested' => NULL]],
+      'expired replay window' => [['guarantee_requested' => self::NOW - 30 * 86400]],
+      'future intent' => [['guarantee_requested' => self::NOW + 1]],
+      'lifetime purchase' => [['purchase_type' => 'lifetime']],
+      'different provider' => [['source' => 'clickbank']],
+    ];
+  }
+
+  /** Recovery must explicitly match the gateway environment before any GET. */
+  public function testPendingRecoveryRequiresExpectedGatewayMode(): void {
+    $eid = $this->insertPendingGuarantee();
+    $history = [];
+    try {
+      $this->cancellations($this->operations([], $history))->retryPendingRecurringRefund($eid, 7, 'CAPTURE-1', 'capture', 'live');
+      self::fail('Recovery cannot silently use another gateway environment.');
+    }
+    catch (\DomainException) {
+      self::assertSame([], $history);
+      self::assertSame('guarantee_refund_pending', $this->manager->load($eid)['status']);
+    }
+  }
+
+  /** A local intent does not replace authoritative cancellation evidence. */
+  public function testPendingRecoveryRequiresRemoteCancellation(): void {
+    $eid = $this->insertPendingGuarantee();
+    $history = [];
+    try {
+      $this->cancellations($this->operations([$this->remote('P-BASE')], $history))->retryPendingRecurringRefund($eid, 7, 'CAPTURE-1', 'capture');
+      self::fail('An active remote subscription requires separate recovery.');
+    }
+    catch (\DomainException) {
+      self::assertCount(2, $history);
+      self::assertSame('guarantee_refund_pending', $this->manager->load($eid)['status']);
+    }
+  }
+
+  /** Already refunded payment evidence must not produce another refund POST. */
+  public function testPendingRecoveryRejectsAlreadyRefundedPayment(): void {
+    $eid = $this->insertPendingGuarantee();
+    $responses = $this->refundPreflight();
+    $responses[1]['status'] = 'CANCELLED';
+    $responses[3]['transactions'][0]['status'] = 'REFUNDED';
+    $history = [];
+    try {
+      $this->cancellations($this->operations($responses, $history, FALSE))->retryPendingRecurringRefund($eid, 7, 'CAPTURE-1', 'capture');
+      self::fail('An earlier refund must be reviewed rather than reissued.');
+    }
+    catch (\DomainException) {
+      self::assertCount(4, $history);
+      self::assertNull($this->manager->load($eid)['refund_id']);
+    }
+  }
+
+  /** A retry cannot switch between sale/capture idempotency namespaces. */
+  public function testPendingRecoveryRefusesDifferentResourceType(): void {
+    $eid = $this->insertPendingGuarantee();
+    $responses = $this->refundPreflight();
+    $responses[1]['status'] = 'CANCELLED';
+    $history = [];
+    try {
+      $this->cancellations($this->operations($responses, $history, FALSE))->retryPendingRecurringRefund($eid, 7, 'CAPTURE-1', 'sale');
+      self::fail('A retry cannot use a different refund resource.');
+    }
+    catch (\DomainException) {
+      self::assertCount(5, $history);
+      self::assertSame('guarantee_refund_pending', $this->manager->load($eid)['status']);
+    }
+  }
+
+  /** Ownership is rechecked again after read-only recovery preflight. */
+  public function testPendingRecoveryRechecksOwnerAfterPreflight(): void {
+    $eid = $this->insertPendingGuarantee();
+    $responses = $this->refundPreflight();
+    $responses[1]['status'] = 'CANCELLED';
+    $payment = array_pop($responses);
+    $responses[] = function () use ($eid, $payment): Response {
+      $this->manager->update($eid, ['purchaser_uid' => 8]);
+      return new Response(200, [], json_encode($payment, JSON_THROW_ON_ERROR));
+    };
+    $history = [];
+    try {
+      $this->cancellations($this->operations($responses, $history, FALSE))->retryPendingRecurringRefund($eid, 7, 'CAPTURE-1', 'capture');
+      self::fail('A former owner cannot recover a refund.');
+    }
+    catch (\DomainException) {
+      self::assertCount(5, $history);
+      self::assertSame(self::NOW, (int) $this->manager->load($eid)['guarantee_requested']);
+    }
+  }
+
+  private function insertPendingGuarantee(): int {
+    return $this->insertEntitlement([
+      'status' => 'guarantee_refund_pending', 'activated' => self::NOW - 500,
+      'guarantee_requested' => self::NOW, 'cancellation_requested' => self::NOW,
+      'initial_capture_id' => 'CAPTURE-1',
+    ]);
+  }
+
   /** Abandoning a source-plan approval cannot later be changed by its return. */
   public function testAbandonedApprovalCannotBeCompleted(): void {
     $eid = $this->insertEntitlement(['status' => 'active', 'activated' => self::NOW - 500]);

@@ -122,6 +122,11 @@ final class PayPalSubscriptionOperationsTest extends UnitTestCase {
     self::assertNotEmpty($key);
     self::assertLessThanOrEqual(38, strlen($key));
     self::assertSame($key, $history[3]['request']->getHeaderLine('PayPal-Request-Id'));
+    foreach ([1, 3] as $index) {
+      self::assertSame('application/json', $history[$index]['request']->getHeaderLine('Content-Type'));
+      self::assertSame('application/json', $history[$index]['request']->getHeaderLine('Accept'));
+      self::assertSame('{}', (string) $history[$index]['request']->getBody());
+    }
     foreach ($history as $exchange) {
       self::assertSame(20, $exchange['options']['timeout']);
       self::assertSame(5, $exchange['options']['connect_timeout']);

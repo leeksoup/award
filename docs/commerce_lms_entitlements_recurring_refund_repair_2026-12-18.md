@@ -1,5 +1,10 @@
 # Recurring guarantee refund repair — 2026-12-18
 
+Follow-up: staging then reached the capture-refund endpoint and received HTTP
+415 due to missing JSON encoding. See the
+[JSON repair and recovery handoff](commerce_lms_entitlements_refund_json_recovery_2026-12-18.md)
+before attempting to recover an existing pending refund. Do not clear its flags.
+
 ## Evidence and cause
 
 The first guarantee attempt for recurring entitlement 24 stopped with

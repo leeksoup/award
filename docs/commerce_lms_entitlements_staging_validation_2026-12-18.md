@@ -126,3 +126,10 @@ resource repair, its 133-test local result, and the staging continuation are
 documented in
 [the recurring refund repair handoff](commerce_lms_entitlements_recurring_refund_repair_2026-12-18.md).
 An actual successful guarantee refund has not yet been reported.
+
+The next entitlement 24 attempt resolved its payment and reached the capture
+refund endpoint, which returned HTTP 415 Unsupported Media Type. The site owner
+confirmed `guarantee_refund_pending` and no access. The
+[JSON encoding repair and recovery handoff](commerce_lms_entitlements_refund_json_recovery_2026-12-18.md)
+contains the correction and exact sandbox recovery command. Pending flags must
+be preserved; no successful remote guarantee refund has yet been reported.

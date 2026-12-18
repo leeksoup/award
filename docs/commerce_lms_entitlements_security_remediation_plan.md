@@ -572,6 +572,12 @@ resolves the first payment from authoritative history and verifies its refund
 API resource. The updated local suite passed 133 tests / 481 assertions; actual
 sandbox guarantee refunds and concurrent MariaDB requests remain unverified.
 
+Staging then reached the capture-refund API but received HTTP 415 for missing
+JSON encoding. The [JSON repair and guarded pending-refund recovery](commerce_lms_entitlements_refund_json_recovery_2026-12-18.md)
+preserve recorded intent and reuse the same refund request ID. Local regression
+coverage now passes 149 tests / 528 assertions. The site owner reports
+`guarantee_refund_pending`; a successful remote guarantee refund is still pending.
+
 Add locks or equivalent uniqueness/state-transition protection around:
 
 - guarantee refunds;
