@@ -167,6 +167,15 @@ enabling a campaign requires valid plans for the active checkout environment.
 Create the campaign before its Commerce promotion. On the promotion, choose
 the **LMS subscription campaign** offer plugin and select the campaign. Create
 its coupon and configure Commerce's availability and usage limits normally.
+The same promotion/coupon can optionally include explicitly selected lifetime
+LMS offers: use **Eligible lifetime offers** and enter **Lifetime percentage
+off** (for example, `30`). These fields default to no lifetime discount, so
+existing promotions keep their subscription-only behavior. Lifetime uses a
+one-time, currency-rounded Commerce discount; recurring purchases continue to
+use the campaign's exact PayPal introductory/renewal plan mappings. Lifetime
+VIP is not provided. See the
+[single-coupon staging walkthrough](../../../../docs/commerce_lms_single_coupon_setup_2026-12-20.md)
+for setup, plan generation, acceptance checks, and production follow-up.
 Recurring checkout accepts zero coupons or exactly one coupon using this offer
 plugin; it rejects stacking and unrelated coupons rather than allowing Drupal's
 order total to diverge from PayPal billing.
