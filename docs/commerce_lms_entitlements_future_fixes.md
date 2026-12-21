@@ -19,3 +19,20 @@
   prices and selected tier.
 
 No runtime changes were made for this report.
+
+## Lifetime VIP and checkout details
+
+- Status: open; added at the user's request on 2026-12-20.
+- Add support for including VIP with the Lifetime offer and displaying its
+  details at checkout. Lifetime VIP is not supported by the current release.
+- Requested customer-facing text:
+
+  > One-time payment. Includes all Equipped bundle courses, future course additions, and VIP live sessions.
+
+- Lifetime means access for as long as the operator continues to run Equipped;
+  the user requested that this explanation not be appended to the text above.
+- Implementation and validation must cover lifetime VIP eligibility, live-session
+  booking, future bundle course access, and access removal after a guarantee
+  refund, without introducing recurring billing.
+
+No runtime changes were made for this request.
