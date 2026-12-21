@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\commerce_lms_entitlements\Plugin\Commerce\CheckoutPane;
 
+use CommerceGuys\Intl\Formatter\CurrencyFormatterInterface;
 use Drupal\commerce_checkout\Attribute\CommerceCheckoutPane;
 use Drupal\commerce_checkout\Plugin\Commerce\CheckoutFlow\CheckoutFlowInterface;
 use Drupal\commerce_checkout\Plugin\Commerce\CheckoutPane\CheckoutPaneBase;
@@ -31,6 +32,7 @@ final class SubscriptionCampaignPane extends CheckoutPaneBase implements Contain
     EntityTypeManagerInterface $entity_type_manager,
     private EntitlementManager $entitlementManager,
     private SubscriptionCampaignResolver $campaignResolver,
+    private CurrencyFormatterInterface $currencyFormatter,
   ) {
     parent::__construct($configuration, $plugin_id, $plugin_definition, $checkout_flow, $entity_type_manager);
   }
@@ -45,6 +47,7 @@ final class SubscriptionCampaignPane extends CheckoutPaneBase implements Contain
       $container->get('entity_type.manager'),
       $container->get('commerce_lms_entitlements.manager'),
       $container->get('commerce_lms_entitlements.subscription_campaign_resolver'),
+      $container->get('commerce_price.currency_formatter'),
     );
   }
 
@@ -77,21 +80,36 @@ final class SubscriptionCampaignPane extends CheckoutPaneBase implements Contain
       if ($vip && $regular) {
         $regular = $regular->add(new \Drupal\commerce_price\Price($offer->getVipSurchargeNumber(), $offer->getVipSurchargeCurrency()));
       }
+      $arguments = [
+        '@intro' => $intro ? $this->currencyFormatter->format($intro->getNumber(), $intro->getCurrencyCode()) : $this->t('Invalid introductory price'),
+        '@regular' => $regular ? $this->currencyFormatter->format($regular->getNumber(), $regular->getCurrencyCode()) : $this->t('Invalid regular price'),
+        '@vip' => $vip ? $this->t('VIP included.') : $this->t('VIP not included.'),
+      ];
+      $cycles = $campaign->getIntroCycles($offer->id());
+      if ($offer->getBillingInterval() === 'monthly') {
+        $summary = $this->formatPlural($cycles,
+          '@intro for the first monthly payment, then @regular/month. @vip',
+          '@intro/month for the first @count payments, then @regular/month. @vip',
+          $arguments,
+        );
+      }
+      else {
+        $summary = $this->formatPlural($cycles,
+          '@intro for the first year, then @regular/year. @vip',
+          '@intro/year for the first @count payments, then @regular/year. @vip',
+          $arguments,
+        );
+      }
       $pane_form['summary'] = [
         '#type' => 'item',
         '#title' => $campaign->label(),
-        '#markup' => $this->t('@intro for @cycles @interval payment(s), then @regular per payment. @vip', [
-          '@intro' => $intro ? $intro->getNumber() . ' ' . $intro->getCurrencyCode() : $this->t('Invalid introductory price'),
-          '@cycles' => $campaign->getIntroCycles($offer->id()),
-          '@interval' => $offer->getBillingInterval(),
-          '@regular' => $regular ? $regular->getNumber() . ' ' . $regular->getCurrencyCode() : $this->t('Invalid regular price'),
-          '@vip' => $vip ? $this->t('VIP is included.') : $this->t('VIP is not included.'),
-        ]),
+        '#markup' => $summary,
       ];
       $pane_form['terms'] = [
-        '#type' => 'item',
+        '#type' => 'details',
         '#title' => $this->t('Offer terms'),
-        '#plain_text' => $campaign->getTerms(),
+        '#open' => FALSE,
+        'text' => ['#plain_text' => $campaign->getTerms()],
       ];
     }
     catch (\DomainException $e) {
