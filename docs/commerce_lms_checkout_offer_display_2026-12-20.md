@@ -7,7 +7,11 @@ summary beside the full campaign terms.
 The subscription offer pane now uses the injected Commerce currency formatter
 and singular/plural monthly or annual summaries. For example:
 
-> $13.30/month for the first 12 payments, then $19.00/month. VIP not included.
+> $13.30/month for the first 12 payments, then $19.00/month. Add VIP using the checkbox below.
+
+The invitation appears only when VIP is available and unselected. Selected or
+campaign-included VIP displays **VIP included.** Offers without a VIP option
+retain **VIP not included.**
 
 The administrator-entered terms remain available in a collapsed **Offer terms**
 section. Payment amounts, campaign selection, and billing plans are unchanged.

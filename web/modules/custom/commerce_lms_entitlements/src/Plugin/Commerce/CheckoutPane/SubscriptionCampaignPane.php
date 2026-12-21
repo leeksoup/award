@@ -80,10 +80,17 @@ final class SubscriptionCampaignPane extends CheckoutPaneBase implements Contain
       if ($vip && $regular) {
         $regular = $regular->add(new \Drupal\commerce_price\Price($offer->getVipSurchargeNumber(), $offer->getVipSurchargeCurrency()));
       }
+      $vip_message = $this->t('VIP not included.');
+      if ($vip) {
+        $vip_message = $this->t('VIP included.');
+      }
+      elseif ($offer->isVipEnabled()) {
+        $vip_message = $this->t('Add VIP using the checkbox below.');
+      }
       $arguments = [
         '@intro' => $intro ? $this->currencyFormatter->format($intro->getNumber(), $intro->getCurrencyCode()) : $this->t('Invalid introductory price'),
         '@regular' => $regular ? $this->currencyFormatter->format($regular->getNumber(), $regular->getCurrencyCode()) : $this->t('Invalid regular price'),
-        '@vip' => $vip ? $this->t('VIP included.') : $this->t('VIP not included.'),
+        '@vip' => $vip_message,
       ];
       $cycles = $campaign->getIntroCycles($offer->id());
       if ($offer->getBillingInterval() === 'monthly') {
