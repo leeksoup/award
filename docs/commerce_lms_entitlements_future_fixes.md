@@ -2,7 +2,9 @@
 
 ## Optional VIP checkout refresh
 
-- Status: open; deferred at the user's request on 2026-12-20.
+- Status: implemented locally on 2026-12-21; staging validation pending. See
+  `commerce_lms_vip_checkout_refresh_2026-12-21.md` for deployment and checks.
+  Originally deferred at the user's request on 2026-12-20.
 - Reported during staging testing of the `intro_30_optional_vip` campaign:
   checking the optional VIP checkbox does not change the checkout totals or
   the subscription campaign message.
@@ -18,7 +20,9 @@
   clearing VIP, and confirm the submitted PayPal plan agrees with the displayed
   prices and selected tier.
 
-No runtime changes were made for this report.
+The Stage 1 implementation adds checkbox-triggered checkout refresh and a
+combined campaign VIP price description. Browser and PayPal sandbox acceptance
+remain pending; repository tests do not establish staging purchase success.
 
 ## Lifetime VIP and checkout details
 
