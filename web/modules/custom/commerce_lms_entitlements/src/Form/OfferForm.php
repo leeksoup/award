@@ -105,6 +105,13 @@ final class OfferForm extends EntityForm implements ContainerInjectionInterface 
       '#required' => TRUE,
     ];
 
+    $form['lifetime_course_description'] = [
+      '#type' => 'textfield',
+      '#title' => $this->t('Lifetime course benefits description'),
+      '#default_value' => $offer->getLifetimeCourseDescription(),
+      '#description' => $this->t('Describe the course benefits, for example: all Equipped bundle courses, future course additions. VIP wording is added automatically when the VIP Hub is mapped. Leave blank for a generic course description.'),
+      '#states' => $lifetime_states,
+    ];
     $form['payment_gateway_id'] = [
       '#type' => 'select',
       '#title' => $this->t('Lifetime payment gateway'),
@@ -297,6 +304,7 @@ final class OfferForm extends EntityForm implements ContainerInjectionInterface 
     $entity->set('label', trim((string) ($values['label'] ?? '')));
     $entity->set('variation_id', (int) ($values['variation_id'] ?? 0));
     $entity->set('purchase_type', (string) ($values['purchase_type'] ?? 'recurring'));
+    $entity->set('lifetime_course_description', trim((string) ($values['lifetime_course_description'] ?? '')));
     $entity->set('payment_gateway_id', trim((string) ($values['payment_gateway_id'] ?? '')));
     $entity->set('paypal_environment', (string) ($paypal['paypal_environment'] ?? 'sandbox'));
     $entity->set('billing_interval', (string) ($paypal['billing_interval'] ?? 'monthly'));

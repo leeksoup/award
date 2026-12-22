@@ -76,6 +76,8 @@ final class InvitationClaimTest extends KernelTestBase {
       $entity_type_manager,
       $time,
     );
+    $booking_cleanup = $this->createMock(\Drupal\commerce_lms_entitlements\VipBookingCleanupInterface::class);
+    $booking_cleanup->method('withAccessLock')->willReturnCallback(static function (int $uid, callable $operation): void { $operation(); });
     $this->manager = new EntitlementManager(
       $this->database,
       $entity_type_manager,
@@ -92,6 +94,7 @@ final class InvitationClaimTest extends KernelTestBase {
         $this->container->get('config.factory'),
         $this->createMock(\Drupal\Core\Session\AccountProxyInterface::class),
       ),
+      $booking_cleanup,
     );
   }
 

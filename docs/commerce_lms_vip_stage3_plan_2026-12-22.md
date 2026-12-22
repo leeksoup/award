@@ -2,7 +2,8 @@
 
 Last updated: 2026-12-22 00:29:35 CST (America/Chicago).
 
-Status: planned; no runtime implementation in this document delivery.
+Status: implemented locally; staging acceptance pending. See
+`commerce_lms_vip_stage3_implementation_2026-12-22.md` for deployment and checks.
 
 ## Starting point
 

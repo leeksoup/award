@@ -22,7 +22,7 @@ final class VipGroupAccessChecker {
   /**
    * Returns whether an account belongs to either configured VIP Hub group.
    */
-  public function hasAccess(int $uid): bool {
+  public function hasAccess(int $uid, bool $reset_cache = FALSE): bool {
     if ($uid <= 0) {
       return FALSE;
     }
@@ -39,6 +39,9 @@ final class VipGroupAccessChecker {
     ]));
 
     $group_storage = $this->entityTypeManager->getStorage('group');
+    if ($reset_cache && $group_ids) {
+      $group_storage->resetCache(array_values($group_ids));
+    }
     foreach ($group_ids as $group_id) {
       $group = $group_storage->load($group_id);
       if ($group instanceof GroupInterface && $group->getMember($account) !== FALSE) {

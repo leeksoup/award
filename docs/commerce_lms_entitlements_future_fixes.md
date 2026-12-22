@@ -26,8 +26,9 @@ production deployment is intended but has not been confirmed.
 ## Lifetime VIP and checkout details
 
 - Status: Lifetime offer mapping grants VIP; user-confirmed access and booking
-  on staging. Refund/overlap cleanup and checkout details remain planned in
-  `commerce_lms_vip_stage3_plan_2026-12-22.md`.
+  on staging. Refund/overlap cleanup and checkout details are implemented locally,
+  with staging acceptance pending; see
+  `commerce_lms_vip_stage3_implementation_2026-12-22.md`.
 - Reuse the existing VIP Hub Course/Class mapping, with no new Lifetime VIP
   flag or historical-sales backfill. There are no actual production lifetime
   sales. Keep this mapping staging-only until Stage 3 acceptance.
@@ -41,4 +42,4 @@ production deployment is intended but has not been confirmed.
   booking, future bundle course access, and access removal after a guarantee
   refund, without introducing recurring billing.
 
-No Stage 3 runtime changes have been made.
+Stage 3 runtime changes are ready for staging validation.

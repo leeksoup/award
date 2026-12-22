@@ -6,6 +6,7 @@ commerce_lms_entitlements.offer.*:
     label: { type: label, label: 'Label' }
     variation_id: { type: integer, label: 'Variation ID' }
     purchase_type: { type: string, label: 'Purchase type' }
+    lifetime_course_description: { type: text, label: 'Lifetime course benefits description' }
     payment_gateway_id: { type: string, label: 'Payment gateway ID' }
     paypal_plan_id: { type: string, label: 'PayPal plan ID' }
     paypal_environment: { type: string, label: 'Active PayPal environment' }

@@ -1,10 +1,10 @@
 # VIP checkout and Lifetime implementation plan
 
-Last updated: 2026-12-22 00:29:35 CST (America/Chicago).
+Last updated: 2026-12-22 00:50:32 CST (America/Chicago).
 
 Status: Stages 1 and 2 passed user-reported staging checks. Stage 1 production
-deployment is intended, not yet confirmed. Stage 3 remains planned; see
-`commerce_lms_vip_stage3_plan_2026-12-22.md` for the implementation and test plan.
+deployment is intended, not yet confirmed. Stage 3 is implemented locally with
+staging acceptance pending; see `commerce_lms_vip_stage3_implementation_2026-12-22.md`.
 
 ## Current evidence
 

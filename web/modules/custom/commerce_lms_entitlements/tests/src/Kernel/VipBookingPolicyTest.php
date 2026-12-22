@@ -36,6 +36,7 @@ final class VipBookingPolicyTest extends KernelTestBase {
   private VipBookingManager $manager;
   private bool $failDelete = FALSE;
   private int $capacity = 10;
+  private bool $accessBusy = FALSE;
 
   protected function setUp(): void {
     parent::setUp();
@@ -106,8 +107,26 @@ final class VipBookingPolicyTest extends KernelTestBase {
     $registration = $this->createMock(RegistrationCreationService::class);
     $registration->method('hasWaitlist')->willReturn(FALSE);
     $registration->method('retrieveAvailability')->willReturnCallback(fn () => $this->capacity);
+    $cleanup = $this->createMock(\Drupal\commerce_lms_entitlements\VipBookingCleanupInterface::class);
+    $cleanup->method('withAccessLock')->willReturnCallback(function (int $uid, callable $operation): void {
+      if ($this->accessBusy) { throw new \RuntimeException('VIP access is being changed. Please retry.'); }
+      $operation();
+    });
     $this->manager = new VipBookingManager($this->database, $entities, $factory, $time, $lock, $registration,
-      $this->createMock(EntitlementMailerInterface::class), new VipGroupAccessChecker($entities, $factory), $policy);
+      $this->createMock(EntitlementMailerInterface::class), new VipGroupAccessChecker($entities, $factory), $policy, $cleanup);
+  }
+
+  public function testBookingWaitsForConcurrentAccessChange(): void {
+    $this->accessBusy = TRUE;
+    try {
+      $this->manager->book(9, 101);
+      self::fail('An access change must block new bookings.');
+    }
+    catch (\RuntimeException $e) {
+      self::assertStringContainsString('retry', $e->getMessage());
+    }
+    self::assertSame(0, $this->registrantCount());
+    self::assertSame([], $this->manager->bookings(9));
   }
 
   /**

@@ -42,6 +42,7 @@ final class EntitlementManager {
     private EntitlementMailerInterface $mailer,
     private UrlGeneratorInterface $urlGenerator,
     private VipRegistrantPolicy $registrantPolicy,
+    private VipBookingCleanupInterface $bookingCleanup,
   ) {}
 
   /**
@@ -61,6 +62,22 @@ final class EntitlementManager {
     $offer = reset($offers);
     $this->validateTargets($offer);
     return $offer;
+  }
+
+  /** Whether an offer explicitly maps the configured VIP Hub Course/Class. */
+  public function offerIncludesVip(object $offer): bool {
+    $config = $this->configFactory->get('commerce_lms_entitlements.vip');
+    $course_id = (int) $config->get('hub_course_id');
+    $class_id = (int) $config->get('hub_class_id');
+    if ($course_id <= 0 || $class_id <= 0) {
+      return FALSE;
+    }
+    foreach ($offer->getCourseClassMap() as $target) {
+      if ((int) ($target['course_id'] ?? 0) === $course_id && (int) $target['class_id'] === $class_id) {
+        return TRUE;
+      }
+    }
+    return FALSE;
   }
 
   /**
@@ -1024,6 +1041,11 @@ final class EntitlementManager {
    * grant preserves the ownership decision already recorded in its ledger row.
    */
   private function grant(array $entitlement): void {
+    $this->bookingCleanup->withAccessLock((int) ($entitlement['learner_uid'] ?? 0), fn () => $this->grantLocked($entitlement));
+  }
+
+  /** Grants under the learner lock shared with revocation and booking cleanup. */
+  private function grantLocked(array $entitlement): void {
     $transaction = $this->database->startTransaction();
     try {
       // Re-check eligibility under the same lock as membership reconciliation.
@@ -1060,6 +1082,7 @@ final class EntitlementManager {
         'vip' => !empty($entitlement['vip_active']) ? [$this->vipTarget()] : [],
       ];
       $this->membershipManager->reconcileTargets($entitlement, $account, $benefits);
+      $this->bookingCleanup->cleanup((int) $account->id());
     }
     catch (\Throwable $exception) {
       $transaction->rollBack();
@@ -1093,22 +1116,11 @@ final class EntitlementManager {
 
   /** Revokes all benefits, or only the selected benefit, idempotently. */
   private function revokeBenefit(array $entitlement, ?string $benefit = NULL): void {
-    $this->membershipManager->revokeBenefit($entitlement, $benefit);
-    $other_vip = !empty($entitlement['learner_uid']) && (bool) $this->database->select('commerce_lms_entitlement', 'e')
-      ->condition('learner_uid', $entitlement['learner_uid'])
-      ->condition('eid', $entitlement['eid'], '<>')
-      ->condition('status', 'active')
-      ->condition('vip_active', 1)
-      ->countQuery()->execute()->fetchField();
-    if (($benefit === NULL || $benefit === 'vip') && !empty($entitlement['learner_uid']) && !$other_vip) {
-      $bookings = $this->database->select('commerce_lms_vip_booking', 'b')->fields('b')->condition('uid', $entitlement['learner_uid'])->execute()->fetchAll();
-      foreach ($bookings as $booking) {
-        $registrant = $this->entityTypeManager->getStorage('registrant')->load((int) $booking->registrant_id);
-        if ($registrant) {
-          $this->registrantPolicy->deleteManaged($registrant);
-        }
+    $this->bookingCleanup->withAccessLock((int) ($entitlement['learner_uid'] ?? 0), function () use ($entitlement, $benefit): void {
+      $this->membershipManager->revokeBenefit($entitlement, $benefit);
+      if (!empty($entitlement['learner_uid'])) {
+        $this->bookingCleanup->cleanup((int) $entitlement['learner_uid']);
       }
-      $this->database->delete('commerce_lms_vip_booking')->condition('uid', $entitlement['learner_uid'])->execute();
-    }
+    });
   }
 }

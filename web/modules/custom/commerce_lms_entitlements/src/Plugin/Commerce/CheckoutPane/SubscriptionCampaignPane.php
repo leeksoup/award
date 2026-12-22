@@ -19,7 +19,7 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
 /** Validates and discloses a coupon-backed subscription campaign. */
 #[CommerceCheckoutPane(
   id: 'commerce_lms_subscription_campaign',
-  label: new TranslatableMarkup('Subscription offer'),
+  label: new TranslatableMarkup('Offer details'),
   default_step: 'order_information',
 )]
 final class SubscriptionCampaignPane extends CheckoutPaneBase implements ContainerFactoryPluginInterface {
@@ -30,9 +30,9 @@ final class SubscriptionCampaignPane extends CheckoutPaneBase implements Contain
     $plugin_definition,
     CheckoutFlowInterface $checkout_flow,
     EntityTypeManagerInterface $entity_type_manager,
-    private EntitlementManager $entitlementManager,
-    private SubscriptionCampaignResolver $campaignResolver,
-    private CurrencyFormatterInterface $currencyFormatter,
+    protected EntitlementManager $entitlementManager,
+    protected SubscriptionCampaignResolver $campaignResolver,
+    protected CurrencyFormatterInterface $currencyFormatter,
   ) {
     parent::__construct($configuration, $plugin_id, $plugin_definition, $checkout_flow, $entity_type_manager);
   }
@@ -55,6 +55,9 @@ final class SubscriptionCampaignPane extends CheckoutPaneBase implements Contain
   public function isVisible(): bool {
     try {
       $offer = $this->entitlementManager->offerForOrder($this->order);
+      if ($offer->getPurchaseType() === 'lifetime') {
+        return TRUE;
+      }
       return $offer->getPurchaseType() === 'recurring'
         && $this->order->hasField('coupons')
         && !$this->order->get('coupons')->isEmpty();
@@ -68,6 +71,21 @@ final class SubscriptionCampaignPane extends CheckoutPaneBase implements Contain
   public function buildPaneForm(array $pane_form, FormStateInterface $form_state, array &$complete_form): array {
     try {
       $offer = $this->entitlementManager->offerForOrder($this->order);
+      if ($offer->getPurchaseType() === 'lifetime') {
+        $total = $this->order->getTotalPrice();
+        $pane_form['summary'] = [
+          '#type' => 'item',
+          '#title' => $offer->label(),
+          '#markup' => $total ? $this->currencyFormatter->format($total->getNumber(), $total->getCurrencyCode()) : $this->t('Price unavailable.'),
+        ];
+        $courses = $offer->getLifetimeCourseDescription() ?: $this->t('the courses in this offer');
+        $pane_form['description'] = [
+          '#markup' => $this->entitlementManager->offerIncludesVip($offer)
+            ? $this->t('One-time payment. Includes @courses, and VIP live sessions.', ['@courses' => $courses])
+            : $this->t('One-time payment. Includes @courses.', ['@courses' => $courses]),
+        ];
+        return $pane_form;
+      }
       $context = $this->campaignResolver->resolve($this->order, $offer);
       if (!$context) {
         return $pane_form;
@@ -133,7 +151,9 @@ final class SubscriptionCampaignPane extends CheckoutPaneBase implements Contain
   public function validatePaneForm(array &$pane_form, FormStateInterface $form_state, array &$complete_form): void {
     try {
       $offer = $this->entitlementManager->offerForOrder($this->order);
-      $this->campaignResolver->selectPlan($this->order, $offer);
+      if ($offer->getPurchaseType() === 'recurring') {
+        $this->campaignResolver->selectPlan($this->order, $offer);
+      }
     }
     catch (\DomainException $e) {
       $form_state->setError($pane_form, $e->getMessage());

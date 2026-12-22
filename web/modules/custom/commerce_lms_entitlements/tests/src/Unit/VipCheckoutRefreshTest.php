@@ -78,14 +78,34 @@ final class VipCheckoutRefreshTest extends UnitTestCase {
     $currency->method('getFractionDigits')->willReturn(2);
     $currency_storage = $this->createMock(EntityStorageInterface::class);
     $currency_storage->method('load')->willReturn($currency);
+    $class = new class {
+      public function id(): int { return 42; }
+      public function bundle(): string { return 'lms_class'; }
+    };
+    $course = new class($class) {
+      public function __construct(private object $class) {}
+      public function bundle(): string { return 'lms_course'; }
+      public function getRelationships(string $plugin): array {
+        return [new class($this->class) {
+          public function __construct(private object $class) {}
+          public function getEntity(): object { return $this->class; }
+        }];
+      }
+    };
+    $groups = $this->createMock(EntityStorageInterface::class);
+    $groups->method('load')->willReturnCallback(static fn ($id) => (int) $id === 10 ? $course : $class);
     $etm = $this->createMock(EntityTypeManagerInterface::class);
     $etm->method('getStorage')->willReturnMap([
       ['commerce_lms_offer', $offer_storage], [LmsSubscriptionCampaign::ENTITY_TYPE_ID, $campaign_storage],
       ['commerce_product_variation', $variation_storage], ['commerce_currency', $currency_storage],
+      ['group', $groups],
     ]);
     $etm->method('getDefinition')->willReturnCallback(static fn ($id) => new ConfigEntityType(['id' => $id, 'entity_keys' => ['id' => 'id', 'label' => 'label']]));
     $manager = (new \ReflectionClass(EntitlementManager::class))->newInstanceWithoutConstructor();
     (new \ReflectionProperty(EntitlementManager::class, 'entityTypeManager'))->setValue($manager, $etm);
+    (new \ReflectionProperty(EntitlementManager::class, 'configFactory'))->setValue($manager, $this->getConfigFactoryStub([
+      'commerce_lms_entitlements.vip' => ['hub_course_id' => 10, 'hub_class_id' => 42],
+    ]));
     $this->resolver = new SubscriptionCampaignResolver($etm);
     $formatter = new CurrencyFormatter(new NumberFormatRepository(), new CurrencyRepository(), ['locale' => 'en-US', 'maximum_fraction_digits' => 6, 'rounding_mode' => 'none']);
     $container = new ContainerBuilder();
@@ -312,6 +332,59 @@ final class VipCheckoutRefreshTest extends UnitTestCase {
     $this->toggle(TRUE);
     self::assertSame(0, $this->saves);
     self::assertArrayNotHasKey('commerce_lms_vip_selected', $this->data);
+  }
+
+  public function testLifetimeDetailsWithVipMappingAndCoupon(): void {
+    $this->offer->set('purchase_type', 'lifetime');
+    $this->offer->set('lifetime_course_description', 'all Equipped bundle courses, future course additions');
+    $this->offer->set('course_class_map', [['course_id' => 10, 'class_id' => 42]]);
+    $this->discounts[] = new Adjustment(['type' => 'promotion', 'label' => '30% off', 'amount' => new Price('-5.70', 'USD')]);
+    // The disclosure must not resolve a subscription campaign or PayPal plan.
+    $this->campaign->set('status', FALSE);
+    self::assertTrue($this->summary->isVisible());
+    $state = new FormState();
+    $form = [];
+    $pane = $this->summary->buildPaneForm([], $state, $form);
+    self::assertSame('One-time payment. Includes all Equipped bundle courses, future course additions, and VIP live sessions.', (string) $pane['description']['#markup']);
+    self::assertSame('$13.30', (string) $pane['summary']['#markup']);
+    self::assertArrayNotHasKey('terms', $pane);
+    $this->summary->validatePaneForm($pane, $state, $form);
+    self::assertSame([], $state->getErrors());
+  }
+
+  public function testLifetimeDetailsWithoutCouponUseGenericCopyAndNoVip(): void {
+    $this->offer->set('purchase_type', 'lifetime');
+    $this->coupons = [];
+    self::assertTrue($this->summary->isVisible());
+    $form = [];
+    $pane = $this->summary->buildPaneForm([], new FormState(), $form);
+    self::assertSame('One-time payment. Includes the courses in this offer.', (string) $pane['description']['#markup']);
+    self::assertFalse($this->pane->isVisible());
+  }
+
+  public function testLifetimeDescriptionEscapesConfiguredText(): void {
+    $this->offer->set('purchase_type', 'lifetime');
+    $this->offer->set('lifetime_course_description', '<script>alert(1)</script>');
+    $form = [];
+    $pane = $this->summary->buildPaneForm([], new FormState(), $form);
+    self::assertStringNotContainsString('<script>', (string) $pane['description']['#markup']);
+    self::assertStringContainsString('&lt;script&gt;', (string) $pane['description']['#markup']);
+  }
+
+  public function testLifetimeDisclosureSurvivesSerialization(): void {
+    $this->offer->set('purchase_type', 'lifetime');
+    $container = \Drupal::getContainer();
+    $container->set(\Drupal\Component\DependencyInjection\ReverseContainer::class, new \Drupal\Component\DependencyInjection\ReverseContainer($container));
+    $flow = (new \ReflectionProperty(\Drupal\commerce_checkout\Plugin\Commerce\CheckoutPane\CheckoutPaneBase::class, 'checkoutFlow'))->getValue($this->summary);
+    $container->set('test.checkout_flow', $flow);
+    $container->set('test.checkout_order', $this->order);
+    $container->set('string_translation', $this->getStringTranslationStub());
+    $this->summary->setStringTranslation($container->get('string_translation'));
+    $restored = unserialize(serialize($this->summary));
+    self::assertTrue($restored->isVisible());
+    $form = [];
+    $pane = $restored->buildPaneForm([], new FormState(), $form);
+    self::assertSame('$19.00', (string) $pane['summary']['#markup']);
   }
 
   private function basePrice(): Price {

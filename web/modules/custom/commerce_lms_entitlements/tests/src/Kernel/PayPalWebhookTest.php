@@ -71,6 +71,8 @@ final class PayPalWebhookTest extends KernelTestBase {
       }
     };
     $logger = $this->createMock(LoggerInterface::class);
+    $booking_cleanup = $this->createMock(\Drupal\commerce_lms_entitlements\VipBookingCleanupInterface::class);
+    $booking_cleanup->method('withAccessLock')->willReturnCallback(static function (int $uid, callable $operation): void { $operation(); });
     $this->manager = new EntitlementManager(
       $this->database,
       $entity_type_manager,
@@ -87,6 +89,7 @@ final class PayPalWebhookTest extends KernelTestBase {
         $this->container->get('config.factory'),
         $this->createMock(\Drupal\Core\Session\AccountProxyInterface::class),
       ),
+      $booking_cleanup,
     );
     $flood = $this->createMock(FloodInterface::class);
     $flood->method('isAllowed')->willReturnCallback(function ($name, $threshold, $window, $identifier): bool {

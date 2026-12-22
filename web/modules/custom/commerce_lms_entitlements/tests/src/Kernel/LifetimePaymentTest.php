@@ -171,6 +171,8 @@ final class LifetimePaymentTest extends KernelTestBase {
     $url_generator = $this->createMock(UrlGeneratorInterface::class);
     $url_generator->method('generateFromRoute')
       ->willReturn('https://example.com/commerce-lms-entitlements/invitation/token');
+    $booking_cleanup = $this->createMock(\Drupal\commerce_lms_entitlements\VipBookingCleanupInterface::class);
+    $booking_cleanup->method('withAccessLock')->willReturnCallback(static function (int $uid, callable $operation): void { $operation(); });
     $this->manager = new EntitlementManager(
       $this->database,
       $entity_type_manager,
@@ -187,6 +189,7 @@ final class LifetimePaymentTest extends KernelTestBase {
         $this->container->get('config.factory'),
         $this->createMock(\Drupal\Core\Session\AccountProxyInterface::class),
       ),
+      $booking_cleanup,
     );
   }
 

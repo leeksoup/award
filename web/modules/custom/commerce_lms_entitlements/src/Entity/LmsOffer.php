@@ -24,6 +24,7 @@ use Drupal\Core\Config\Entity\ConfigEntityBase;
  *     "label",
  *     "variation_id",
  *     "purchase_type",
+ *     "lifetime_course_description",
  *     "payment_gateway_id",
  *     "paypal_plan_id",
  *     "paypal_environment",
@@ -54,6 +55,7 @@ final class LmsOffer extends ConfigEntityBase {
   protected string $label;
   protected int $variation_id = 0;
   protected string $purchase_type = 'recurring';
+  protected string $lifetime_course_description = '';
   protected string $payment_gateway_id = '';
   protected string $paypal_plan_id = '';
   protected string $paypal_environment = 'sandbox';
@@ -73,6 +75,7 @@ final class LmsOffer extends ConfigEntityBase {
 
   public function getVariationId(): int { return $this->variation_id; }
   public function getPurchaseType(): string { return $this->purchase_type; }
+  public function getLifetimeCourseDescription(): string { return trim($this->lifetime_course_description); }
   public function getPaymentGatewayId(): string { return $this->payment_gateway_id; }
   public function getPayPalPlanId(): string { return $this->paypal_plan_id; }
   public function getPayPalEnvironment(): string { return $this->paypal_environment; }

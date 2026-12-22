@@ -15,7 +15,7 @@ use Drupal\recurring_events_registration\RegistrationCreationService;
 /** Enforces VIP eligibility and one Recurring Events booking per month. */
 final class VipBookingManager {
 
-  public function __construct(private Connection $database, private EntityTypeManagerInterface $entityTypeManager, private ConfigFactoryInterface $configFactory, private TimeInterface $time, private LockBackendInterface $lock, private RegistrationCreationService $registration, private EntitlementMailerInterface $mailer, private VipGroupAccessChecker $accessChecker, private VipRegistrantPolicy $registrantPolicy) {}
+  public function __construct(private Connection $database, private EntityTypeManagerInterface $entityTypeManager, private ConfigFactoryInterface $configFactory, private TimeInterface $time, private LockBackendInterface $lock, private RegistrationCreationService $registration, private EntitlementMailerInterface $mailer, private VipGroupAccessChecker $accessChecker, private VipRegistrantPolicy $registrantPolicy, private VipBookingCleanupInterface $bookingCleanup) {}
 
   public function hasAccess(int $uid): bool {
     return $this->accessChecker->hasAccess($uid);
@@ -57,6 +57,11 @@ final class VipBookingManager {
 
   /** Creates or atomically switches the learner's booking for that month. */
   public function book(int $uid, int $instance_id): void {
+    $this->bookingCleanup->withAccessLock($uid, fn () => $this->bookLocked($uid, $instance_id));
+  }
+
+  /** Books under the access lock shared with enrollment and revocation. */
+  private function bookLocked(int $uid, int $instance_id): void {
     $this->assertAccess($uid);
     $instance = $this->loadEligibleInstance($instance_id);
     $start = $this->startTimestamp($instance);
@@ -74,6 +79,8 @@ final class VipBookingManager {
       throw new \RuntimeException('That session is being booked by another learner. Please try again.');
     }
     try {
+      // Access may have been revoked while this request waited for its lock.
+      $this->assertAccess($uid, TRUE);
       $existing = $this->booking($uid, $month);
       if ($existing && (int) $existing['eventinstance_id'] === $instance_id) {
         return;
@@ -143,6 +150,11 @@ final class VipBookingManager {
 
   /** Cancels one owned monthly booking before the cutoff. */
   public function cancel(int $uid, string $month): void {
+    $this->bookingCleanup->withAccessLock($uid, fn () => $this->cancelLocked($uid, $month));
+  }
+
+  /** Cancels under the same lock ordering as cleanup and booking changes. */
+  private function cancelLocked(int $uid, string $month): void {
     $this->assertAccess($uid);
     $lock_name = 'commerce_lms_vip_booking:' . $uid . ':' . $month;
     if (!$this->lock->acquire($lock_name, 15.0)) {
@@ -194,8 +206,8 @@ final class VipBookingManager {
     return $row ?: NULL;
   }
 
-  private function assertAccess(int $uid): void {
-    if (!$this->hasAccess($uid)) {
+  private function assertAccess(int $uid, bool $reset_cache = FALSE): void {
+    if (!$this->accessChecker->hasAccess($uid, $reset_cache)) {
       throw new \Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException('VIP Hub Course or Class membership is required.');
     }
   }
