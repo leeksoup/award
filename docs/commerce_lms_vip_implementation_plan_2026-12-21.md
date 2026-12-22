@@ -1,5 +1,7 @@
 # VIP checkout and Lifetime implementation plan
 
+Last updated: 2026-12-21 18:51:24 CST (America/Chicago).
+
 Status: planning only. No runtime changes are included.
 
 ## Current evidence
@@ -14,10 +16,14 @@ Status: planning only. No runtime changes are included.
 - `VipOrderProcessor` adds recurring VIP charges; `SubscriptionCampaignPane`
   builds the campaign summary from saved order data. Both must use the same
   current selection after a refresh.
-- Lifetime offers reject the existing recurring VIP setting. Lifetime activation
-  requires a completed payment and a fully paid order through the mapped gateway,
-  but does not activate VIP. VIP booking access currently uses VIP Hub Group
-  memberships; preserve that enforcement and membership provenance.
+- Lifetime offers reject the existing recurring VIP setting, but their ordinary
+  Course/Class mappings can include the VIP Hub. Booking access recognizes that
+  membership, so a separate Lifetime VIP flag is not needed to grant access.
+  Lifetime activation still requires a completed payment and a fully paid order
+  through the mapped gateway. Mapping-based VIP does not set `vip_active`, which
+  matters to the refund/overlapping-access bookkeeping described below.
+- The user confirmed there are no actual production lifetime sales, only one or
+  two staging test purchases. No historical-purchaser backfill is required.
 - Production has received core/contrib updates. The new coupon work remains
   staging work, with recurring VIP paths unverified.
 
@@ -50,49 +56,61 @@ Expected new campaign prices, USD:
 | Annual, no VIP | 137.90 for one payment | 197.00/year |
 | Annual, VIP | 226.80 for one payment | 324.00/year |
 
-## 2. Add included Lifetime VIP and checkout details
+## 2. Configure Lifetime VIP through existing mappings
 
-1. Add an explicit per-offer **Lifetime includes VIP** configuration flag,
-   defaulting to FALSE. Keep it distinct from optional recurring VIP upgrades.
-   The intended Equipped lifetime purchase includes VIP at its existing one-time
-   price, with the existing coupon discount; no additional VIP charge or payment
-   subscription is introduced.
-2. Record the included benefit with the purchase so later offer edits do not
-   silently rewrite what an already-created purchase includes. Ignore any
-   customer-supplied recurring VIP selection on lifetime checkout. Verify the
-   existing purchase-sealing/payment boundary before choosing snapshot storage.
-3. Activate included VIP only at verified lifetime payment activation. Reuse the
-   existing membership grant, learner resolution/invitation, and reconciliation
-   paths. Never grant VIP for unpaid, pending, failed, or wrong-gateway payments.
-4. Show a lifetime summary at checkout with formatted one-time price and the
+1. Add the configured VIP Hub Course/Class pair to the Equipped Lifetime offer's
+   existing Course/Class mappings on staging. Leave the recurring VIP upgrade
+   setting disabled. The existing one-time price and coupon discount remain;
+   no additional VIP charge, PayPal subscription, or new benefit flag is needed.
+2. Run reconciliation for the existing active staging test purchases, then verify
+   VIP Hub access and session booking. This configuration change also applies to
+   existing eligible purchases of that offer through normal reconciliation.
+   Do not report these checks as passed until their results are supplied.
+3. Preserve the verified paid-activation boundary, membership ownership records,
+   learner invitations/resolution, and reconciliation. Never grant memberships
+   for unpaid, pending, failed, or wrong-gateway lifetime payments.
+4. Lifetime means while the operator continues to run Equipped. No fixed expiry
+   or recurring renewal is added. Keep the current one-session-per-calendar-month
+   booking limit, capacity rules, and native Group access checks.
+5. Review any ClickBank mapping that shares the same LMS offer before changing
+   its targets: shared offer mappings can affect those entitlements too. Do not
+   expand a separate ClickBank offer or change external billing behavior.
+
+## 3. Fix bookkeeping and add Lifetime checkout details
+
+1. Correct booking cleanup after cancellation/refund so it recognizes surviving
+   access supported by the Lifetime VIP Hub mapping, rather than relying only on
+   another entitlement's `vip_active` flag. Preserve legitimate manual membership
+   and other paid access; do not treat stale refunded memberships as valid access.
+2. Guarantee refunds must revoke purchase-owned course/VIP memberships and
+   bookings when no other access supports them. If another active lifetime or
+   recurring purchase still supports VIP, retain its memberships and bookings.
+   Test both refund directions and repeated cleanup/reconciliation.
+3. Show a lifetime summary at checkout with formatted one-time price and the
    following text only when the offer actually includes these benefits:
 
    > One-time payment. Includes all Equipped bundle courses, future course additions, and VIP live sessions.
 
-   Avoid VIP wording on lifetime offers without that benefit. Preserve explicit
-   Course/Class target mappings; automatic course inclusion is a separate topic.
-5. Lifetime means while the operator continues to run Equipped. No fixed expiry
-   or recurring renewal is added. Keep the current one-session-per-calendar-month
-   booking limit, capacity rules, and native Group access checks.
-6. Guarantee refunds must revoke purchase-owned course/VIP access and affected
-   bookings while preserving manual memberships and another valid entitlement's
-   benefits. Check overlapping recurring and lifetime VIP purchases explicitly.
-7. Keep ClickBank lifetime offers unaffected by default. Do not change external
-   purchase behavior merely because a Commerce lifetime offer includes VIP.
+   Determine inclusion from the actual configured VIP Hub mapping, not the
+   recurring VIP checkbox or a hard-coded lifetime offer ID. Avoid VIP wording on
+   offers without that benefit. Preserve explicit Course/Class target mappings;
+   automatic course inclusion is a separate topic.
 
 ## Existing purchasers and deployment
 
-- Default: no automatic VIP backfill for existing lifetime purchases. Before
-  implementation of any backfill, ask whether historical Equipped purchasers
-  should receive VIP and identify the exact offers and eligible records.
-- If approved, provide a separate idempotent preview/apply operation limited to
-  eligible paid active purchases. Exclude refunded/failed purchases and preserve
-  manual memberships. Review its output before applying it.
+- No historical production lifetime purchasers exist, so remove the proposed
+  backfill command and approval step from scope. The one or two staging test
+  purchases can receive mapped access through ordinary reconciliation.
+- No new Lifetime VIP flag, benefit snapshot, or related schema change is planned.
+  Offer target edits continue to follow the module's existing reconciliation
+  behavior rather than freezing membership targets per purchase.
 - Inspect existing schema and install hooks during implementation. Highest hook
   currently observed is 10021; if an update hook is needed, recheck and allocate
   the next unused number rather than assuming it remains 10022. Defaults must
   preserve existing behavior and configuration imports.
-- Deploy and test phase 1 separately before phase 2. Keep the production campaign
+- Test the mapping on staging and complete the bookkeeping and disclosure work
+  before enabling lifetime VIP sales on production. Deploy and test the recurring
+  checkout refresh independently. Keep the production campaign
   disabled until its intended purchase paths pass sandbox acceptance. Production
   requires separate live plan mappings and a test-mode gateway must never be
   copied into production offer mappings.
@@ -126,7 +144,8 @@ version-specific source.
 
 Back up the database and exported configuration before deployment. Reverting
 checkout display/refresh changes does not reverse PayPal purchases. For lifetime
-VIP, disable new sales of the affected offer if necessary and preserve already
-purchased benefits; do not revert code that ignores those purchases without a
-compatible recovery plan. An approved backfill must report changed entitlement
-IDs so any correction can use ownership-aware reconciliation.
+VIP, back up the original Course/Class mappings. Removing the VIP Hub mapping
+and reconciling can revoke mapped memberships, so review affected purchases and
+bookings before rollback. Disable new sales if necessary and preserve already
+purchased benefits using ownership-aware reconciliation. No backfill operation
+is part of this plan.
