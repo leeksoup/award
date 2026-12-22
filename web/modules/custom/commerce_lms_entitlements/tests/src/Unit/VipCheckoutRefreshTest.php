@@ -215,6 +215,53 @@ final class VipCheckoutRefreshTest extends UnitTestCase {
     self::assertFalse($state->isRebuilding());
   }
 
+  public function testCachedCallbackUsesCurrentCheckoutOrderAfterCouponChange(): void {
+    // A cached pane callback can retain an old order object even though its
+    // checkout flow has restored the current order from storage on wakeup.
+    // Reading or saving this stale copy must never be needed for the refresh.
+    $stale_order = $this->createMock(OrderInterface::class);
+    $stale_order->expects(self::never())->method('getItems');
+    $stale_order->expects(self::never())->method('save');
+    (new \ReflectionProperty(\Drupal\commerce_checkout\Plugin\Commerce\CheckoutPane\CheckoutPaneBase::class, 'order'))->setValue($this->pane, $stale_order);
+    // Start with the paid-tier checkbox selected before applying a coupon.
+    // The flow's current order already has the newly applied campaign coupon.
+    $this->data['commerce_lms_vip_selected'] = TRUE;
+    $state = (new FormState())->setValues(['vip' => ['selected' => 0]]);
+    $element = ['#parents' => ['vip', 'selected']];
+    $state->setTriggeringElement($element);
+    $form = [];
+    $this->pane->refreshSelection($element, $state, $form);
+    self::assertFalse($this->data['commerce_lms_vip_selected']);
+    self::assertSame(0, $this->order->getTotalPrice()->compareTo(new Price('13.30', 'USD')));
+    self::assertSame('P-MONTH', $this->resolver->selectPlan($this->order, $this->offer)->planId);
+  }
+
+  public function testSerializedCallbackRestoresInjectedServices(): void {
+    $container = \Drupal::getContainer();
+    $container->set(\Drupal\Component\DependencyInjection\ReverseContainer::class, new \Drupal\Component\DependencyInjection\ReverseContainer($container));
+    // Keep closure-backed doubles out of the serialized graph while exercising
+    // Drupal's actual inherited __sleep()/__wakeup() dependency restoration.
+    $flow = (new \ReflectionProperty(\Drupal\commerce_checkout\Plugin\Commerce\CheckoutPane\CheckoutPaneBase::class, 'checkoutFlow'))->getValue($this->pane);
+    $container->set('test.checkout_flow', $flow);
+    $container->set('test.checkout_order', $this->order);
+    $container->set('string_translation', $this->getStringTranslationStub());
+    $this->pane->setStringTranslation($container->get('string_translation'));
+    $form = [];
+    $built = $this->pane->buildPaneForm(['#parents' => ['vip']], new FormState(), $form);
+    [$restored_pane, $method] = unserialize(serialize($built['selected']['#element_validate'][0]));
+    self::assertInstanceOf(VipUpgradePane::class, $restored_pane);
+    foreach ([TRUE, FALSE] as $selected) {
+      $state = (new FormState())->setValues(['vip' => ['selected' => (int) $selected]]);
+      $element = ['#parents' => ['vip', 'selected']];
+      $state->setTriggeringElement($element);
+      $restored_pane->$method($element, $state, $form);
+      $rebuilt = $restored_pane->buildPaneForm(['#parents' => ['vip']], $state, $form);
+      self::assertSame($selected, $this->data['commerce_lms_vip_selected']);
+      self::assertStringContainsString('$21.70/month', (string) $rebuilt['selected']['#description']);
+      self::assertSame($selected ? 'P-MONTH-VIP' : 'P-MONTH', $this->resolver->selectPlan($this->order, $this->offer)->planId);
+    }
+  }
+
   public function testSubmittedCheckboxDoesNotRunAjaxRefresh(): void {
     $state = (new FormState())->setSubmitted();
     $element = ['#parents' => ['vip', 'selected']];

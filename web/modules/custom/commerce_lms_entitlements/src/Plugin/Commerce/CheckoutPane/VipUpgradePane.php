@@ -32,7 +32,8 @@ final class VipUpgradePane extends CheckoutPaneBase implements ContainerFactoryP
 
   use AjaxFormTrait;
 
-  public function __construct(array $configuration, $plugin_id, $plugin_definition, CheckoutFlowInterface $checkout_flow, EntityTypeManagerInterface $entity_type_manager, private EntitlementManager $manager, private SubscriptionCampaignResolver $campaignResolver, private CurrencyFormatterInterface $currencyFormatter) {
+  // Protected services are visible to PluginBase's dependency serialization.
+  public function __construct(array $configuration, $plugin_id, $plugin_definition, CheckoutFlowInterface $checkout_flow, EntityTypeManagerInterface $entity_type_manager, protected EntitlementManager $manager, protected SubscriptionCampaignResolver $campaignResolver, protected CurrencyFormatterInterface $currencyFormatter) {
     parent::__construct($configuration, $plugin_id, $plugin_definition, $checkout_flow, $entity_type_manager);
   }
 
@@ -131,6 +132,10 @@ final class VipUpgradePane extends CheckoutPaneBase implements ContainerFactoryP
 
   /** Persists the selected tier through Commerce's normal draft order refresh. */
   private function saveSelection(bool $selected): void {
+    // A form-cached pane callback can hold an older serialized order, while
+    // Commerce restores its checkout flow's order from storage on wakeup.
+    // Use that current object, including coupon changes and its latest version.
+    $this->order = $this->checkoutFlow->getOrder();
     $offer = $this->manager->offerForOrder($this->order);
     if ($this->order->getState()->getId() !== 'draft'
       || $offer->getPurchaseType() !== 'recurring' || !$offer->isVipEnabled()) {

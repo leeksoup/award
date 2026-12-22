@@ -1,9 +1,43 @@
 # Stage 1: optional VIP checkout refresh
 
-Last updated: 2026-12-21 19:07:49 CST (America/Chicago).
+Last updated: 2026-12-21 23:43:29 CST (America/Chicago).
 
 Status: implemented and checked locally; staging browser and PayPal acceptance
 pending. Lifetime behavior is unchanged by this delivery.
+
+## Follow-up: cached callback dependencies and order after coupon application
+
+Staging successfully refreshed a selected VIP tier and applied a coupon, but
+unchecking VIP afterward returned HTTP 500. The Drupal log identified an
+uninitialized `VipUpgradePane::$manager` in `saveSelection()`.
+
+The new object callback is serialized in Drupal's form cache. Its injected
+services were private properties, which the inherited PluginBase dependency
+serialization cannot see. They are now protected so Drupal records their service
+IDs and restores them from the container. A test serializing and unserializing
+the actual checkbox callback reproduced the exact uninitialized-property error
+before the fix and successfully toggles and rebuilds afterward. Closure-backed
+test doubles are registered as services to keep them out of the serialized graph.
+
+Code review found that the form-cached pane's object callback can retain its
+serialized order, whereas Commerce restores the checkout flow's order from
+storage on wakeup. After a coupon save these can have different coupon data or
+order versions. Saving the pane's stale copy can cause a version conflict.
+
+The selection-saving path now takes the current order from its checkout flow
+before looking up the offer or saving the tier. It does not bypass Commerce's
+version checks. A regression test with a stale pane order and a current flow
+order failed before the fix and passes afterward, checking that unselecting VIP
+retains the coupon, produces $13.30, and chooses the base campaign plan. This
+test models divergent objects; it does not claim a real browser cache cycle.
+
+Focused checkout unit/kernel tests pass: **13 tests, 140 assertions**. The broader
+regression run passes **231 tests, 834 assertions**. PHP lint, diff checks, and
+Composer validation pass. Apply the follow-up patch on top of
+Stage 1, deploy, rebuild caches, and repeat select VIP → apply coupon → unselect
+VIP in a fresh checkout. If HTTP 500 persists, obtain the matching Drupal/server
+exception; the browser's separate MANIFEST storage message does not explain the
+confirmed server-side uninitialized-property error.
 
 ## Change
 
