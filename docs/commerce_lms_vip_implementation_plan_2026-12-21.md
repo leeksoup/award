@@ -1,19 +1,19 @@
 # VIP checkout and Lifetime implementation plan
 
-Last updated: 2026-12-21 19:07:49 CST (America/Chicago).
+Last updated: 2026-12-22 00:29:35 CST (America/Chicago).
 
-Status: Stage 1 implemented locally; staging acceptance pending. Later stages
-remain planned. See `commerce_lms_vip_checkout_refresh_2026-12-21.md`.
+Status: Stages 1 and 2 passed user-reported staging checks. Stage 1 production
+deployment is intended, not yet confirmed. Stage 3 remains planned; see
+`commerce_lms_vip_stage3_plan_2026-12-22.md` for the implementation and test plan.
 
 ## Current evidence
 
 - The user confirmed staging purchases for monthly, annual, and lifetime without
   VIP: expected coupon prices, successful payment, active access, and courses.
   Monthly and annual learners were confirmed to have no VIP access.
-- Optional VIP does not refresh totals or the campaign message when checked.
-  `VipUpgradePane` currently saves the selection in `submitPaneForm()` and has
-  no AJAX handler. This establishes the missing immediate refresh, but does not
-  establish whether final payment selection is incorrect.
+- Stage 1 fixed optional VIP refresh and its cached-callback failure in commits
+  `1686f64` and `f87f6c7`. The user confirmed select VIP, apply coupon, unselect
+  VIP, plus monthly and annual VIP sandbox pricing, course access, and booking.
 - `VipOrderProcessor` adds recurring VIP charges; `SubscriptionCampaignPane`
   builds the campaign summary from saved order data. Both must use the same
   current selection after a refresh.
@@ -25,8 +25,10 @@ remain planned. See `commerce_lms_vip_checkout_refresh_2026-12-21.md`.
   matters to the refund/overlapping-access bookkeeping described below.
 - The user confirmed there are no actual production lifetime sales, only one or
   two staging test purchases. No historical-purchaser backfill is required.
-- Production has received core/contrib updates. The new coupon work remains
-  staging work, with recurring VIP paths unverified.
+- The user confirmed Lifetime VIP Hub access and booking through the staging
+  offer mapping after reconciliation. Refund/overlap cleanup remains unverified.
+- Production has received core/contrib updates. The user intends to deploy Stage
+  1 separately; no completed Stage 1 production deployment has been reported.
 
 ## 1. Fix optional recurring VIP refresh first
 
@@ -78,6 +80,9 @@ Expected new campaign prices, USD:
    expand a separate ClickBank offer or change external billing behavior.
 
 ## 3. Fix bookkeeping and add Lifetime checkout details
+
+The detailed plan is `commerce_lms_vip_stage3_plan_2026-12-22.md`. The following
+scope remains applicable:
 
 1. Correct booking cleanup after cancellation/refund so it recognizes surviving
    access supported by the Lifetime VIP Hub mapping, rather than relying only on
