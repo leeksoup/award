@@ -32,8 +32,8 @@ final class VipSessionController extends ControllerBase {
       if (!$instance) {
         continue;
       }
-      $start = strtotime((string) $instance->get('date')->value);
-      $rows[] = [$month, $instance->label(), $start ? $this->dateFormatter->format($start, 'long') : $this->t('Unknown'), ['data' => ['#type' => 'link', '#title' => $this->t('Cancel'), '#url' => Url::fromRoute('commerce_lms_entitlements.vip_booking_cancel', ['month' => $month])]]];
+      $start = $this->bookings->startTimestamp($instance);
+      $rows[] = [$month, $instance->label(), $start !== NULL ? $this->dateFormatter->format($start, 'long') : $this->t('Unknown'), ['data' => ['#type' => 'link', '#title' => $this->t('Cancel'), '#url' => Url::fromRoute('commerce_lms_entitlements.vip_booking_cancel', ['month' => $month])]]];
     }
     $meeting_url = $this->bookings->meetingUrl();
     return [

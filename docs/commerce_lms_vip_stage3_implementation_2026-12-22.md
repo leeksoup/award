@@ -2,7 +2,10 @@
 
 Last updated: 2026-12-22 00:50:32 CST (America/Chicago).
 
-Status: implemented locally; staging purchase/refund acceptance remains pending.
+Status: implemented. The user confirmed both recurring-refund/Lifetime-retained
+and Lifetime-refund/recurring-retained access and booking cases on staging.
+Other acceptance cases below remain pending. A booked-session timezone display
+issue is addressed in `commerce_lms_vip_session_time_fix_2026-12-23.md`.
 
 ## Behavior
 

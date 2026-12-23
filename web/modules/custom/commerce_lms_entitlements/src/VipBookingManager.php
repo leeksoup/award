@@ -224,7 +224,8 @@ final class VipBookingManager {
     return $instance;
   }
 
-  private function startTimestamp(object $instance): ?int {
+  /** Reads Drupal's UTC storage value independently of PHP's default timezone. */
+  public function startTimestamp(object $instance): ?int {
     $value = (string) ($instance->get('date')->value ?? '');
     if ($value === '') {
       return NULL;

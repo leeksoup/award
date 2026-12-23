@@ -129,6 +129,31 @@ final class VipBookingPolicyTest extends KernelTestBase {
     self::assertSame([], $this->manager->bookings(9));
   }
 
+  public function testBookedTableUsesSameUtcInstantAsSelection(): void {
+    $original_timezone = date_default_timezone_get();
+    date_default_timezone_set('America/Los_Angeles');
+    try {
+      $this->manager->book(9, 101);
+      $entities = (new \ReflectionProperty(VipBookingManager::class, 'entityTypeManager'))->getValue($this->manager);
+      $instance = $entities->getStorage('eventinstance')->load(101);
+      $expected = $this->manager->startTimestamp($instance);
+      $formatter = $this->createMock(\Drupal\Core\Datetime\DateFormatterInterface::class);
+      $formatter->expects(self::once())->method('format')->with($expected, 'long')->willReturn('May 20, 2030, 11:00 AM PDT');
+      $controller = new \Drupal\commerce_lms_entitlements\Controller\VipSessionController($this->manager, $entities, $formatter);
+      $account = $this->createMock(AccountProxyInterface::class);
+      $account->method('id')->willReturn(9);
+      (new \ReflectionProperty(\Drupal\Core\Controller\ControllerBase::class, 'currentUser'))->setValue($controller, $account);
+      $forms = $this->createMock(\Drupal\Core\Form\FormBuilderInterface::class);
+      $forms->method('getForm')->willReturn([]);
+      (new \ReflectionProperty(\Drupal\Core\Controller\ControllerBase::class, 'formBuilder'))->setValue($controller, $forms);
+      $page = $controller->page();
+      self::assertSame('May 20, 2030, 11:00 AM PDT', $page['bookings']['#rows'][0][2]);
+    }
+    finally {
+      date_default_timezone_set($original_timezone);
+    }
+  }
+
   /**
    * The protected service still books, switches, and cancels exactly once.
    */
