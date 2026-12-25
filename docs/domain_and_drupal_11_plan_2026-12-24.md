@@ -8,8 +8,9 @@ provider details are needed to follow this plan.
 
 First make `https://equippedcatholic.com` the primary address of the existing
 site, on the same hosting account. Then deploy the Drupal 11 upgrade as a
-separate release. Upgrade preparation on a development/staging copy can begin
-immediately while the domain move is being prepared.
+separate release. Use your existing **dev site for the first upgrade test**,
+then rehearse deployment on staging before production. Dev upgrade preparation
+can begin immediately while the domain move is being prepared.
 
 The new domain currently sends per-page **302 redirects to suchimyjak.com**.
 Remove that direction before introducing redirects in the opposite direction.
@@ -35,9 +36,11 @@ The Composer files supplied from the site lock Drupal and core-dev to
 `13.8.1`. Repository `composer validate --no-check-publish` passed. These files
 are user changes and are excluded from this plan's commit.
 
-The repository's vendored LMS metadata says `1.2.4`, so the source snapshot does
-not match the refreshed lockfile. Reconstruct the actual installed dependencies
-from that lockfile in an isolated copy before drawing runtime conclusions.
+The site's current LMS version is **1.2.9**, as confirmed by the refreshed
+lockfile and the user. This records the current version, not a version pin or
+an upgrade requirement. Reconstruct installed dependencies from that lockfile
+in an isolated copy before drawing runtime conclusions from this checkout.
+
 Production PHP/database versions, enabled extensions, active configuration,
 redirect rules, and integration registrations have not been inspected here.
 No bootstrapped site upgrade or production acceptance test has run here.
@@ -64,8 +67,10 @@ plan for sequencing rather than running that document verbatim.
 - [ ] Establish anonymous, learner, teacher, administrator, and purchaser test
   cases. Record a small set of existing course/progress/order examples for
   before/after comparison without putting customer data in this document.
-- [ ] Create an isolated development/staging copy from current production data
-  and files. Disable real outgoing email, live payment actions, provider
+- [ ] Verify that your existing dev site is isolated from production. Bring its
+  code, database, and files to a representative baseline, preserving any dev
+  work before refreshing it. Prepare staging for the later deployment rehearsal.
+  Disable real outgoing email, live payment actions, provider
   notifications, and production cron/queue jobs on the copy. Use sandbox
   integrations for tests. A different hostname alone does not isolate data.
 
@@ -178,10 +183,11 @@ only once the old site is working. Normally keep the current database/files;
 restoring a pre-cutover database would discard intervening orders and activity.
 Reconcile payment notifications and orders before declaring recovery complete.
 
-## 4. Rehearse Drupal 11 on the isolated copy
+## 4. Test Drupal 11 on your existing dev site first
 
-This can start during steps 1–2. Refresh the copy after the domain release when
-needed, preserving staging isolation and sandbox settings.
+This can start during steps 1–2. Complete the first upgrade and acceptance tests
+on dev, then repeat deployment on staging. Refresh either environment after the
+domain release when needed, preserving environment isolation and sandbox settings.
 
 1. Build the Drupal 10 baseline from the supplied lockfile using Composer in
    the isolated copy. Inventory all enabled modules/themes and custom code,
@@ -217,7 +223,8 @@ needed, preserving staging isolation and sandbox settings.
    edit core or contributed module source directly.
 8. Change all three production core constraints together, and change
    `drupal/core-dev` if retaining it. Resolve compatible stable contributed
-   dependencies and Drush. Review the dry run before the actual update.
+   dependencies and Drush. Review the dry run, including any LMS version change,
+   before the actual update.
 
 On the isolated development copy only, **after prerequisite work**, these
 commands start the core constraint change. Recheck the target minor first;
@@ -241,11 +248,15 @@ update, validate/audit dependencies, and record the resulting exact lockfile.
    settings; do not assume this checkout contains a complete export.
 10. Build a deployable artifact with the tested code, matching Composer pair,
     patches, intentional configuration, and preserved host/scaffold changes.
-    Repeat the deployment on staging from a fresh production copy. Record the
+    Once dev acceptance passes using the checklist below, repeat the deployment
+    on staging from a fresh production copy. Record the
     actual prerequisite uninstall, update, and configuration-import order that
     succeeds there. A successful Composer resolution alone is not acceptance.
 
-## 5. Accept the staging upgrade before production
+## 5. Accept the upgrade on dev, then staging, before production
+
+Run this checklist first on dev. Once it passes, rehearse the tested release on
+staging and repeat the checklist there before scheduling production deployment.
 
 - [ ] Public pages, old-domain redirects, canonical links, media, and protected
   downloads work; restricted resources remain restricted.
